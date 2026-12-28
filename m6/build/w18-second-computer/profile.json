@@ -1,0 +1,28 @@
+{
+ "schema": "aura.windows.boot.v1",
+ "name": "w18-first-windows-start",
+ "target": {
+  "chip_id": "0x8152",
+  "model": "Mac18,1"
+ },
+ "mu": {
+  "path": "Mu.fd",
+  "sha256": "9a547f4ad7e7319996ec61518d0c87c63967f906b34f7928e0da1a44367ed36c",
+  "entry_offset": "0x0"
+ },
+ "append": [
+  {
+   "path": "windows-ram.img",
+   "sha256": "b0e181a149391e312cf6ba4370140e411208e42dba5d10dfc2447e1aee270a72",
+   "offset": "0x1e00000"
+  }
+ ],
+ "framebuffer": "bgra-shadow",
+ "guest_compatibility": "t8152-pmu-undef",
+ "internal_storage": "blocked",
+ "usb": "disabled",
+ "n1": "disabled",
+ "mtp": "disabled",
+ "cpufreq": "disabled",
+ "serial": "capture"
+}

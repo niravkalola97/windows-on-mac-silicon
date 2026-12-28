@@ -1,0 +1,2609 @@
+diff --git a/Makefile b/Makefile
+index 5904d593..180c14a2 100644
+--- a/Makefile
++++ b/Makefile
+@@ -172,6 +172,16 @@ CFG += ESP_STAGE2
+ export CARGO_PROFILE_RELEASE_LTO ?= fat
+ endif
+ 
++# Windows from a USB stick by one self-contained T8152 start file (docs/windows-launcher.md): start
++# the Mu firmware that is packed behind this image, wake the USB-C hosts' port controllers for the
++# stick, never use the internal SSD, and give the guest no way to it (hv/windows/hv_ssd_lock.c).
++ifeq ($(WINDOWS_STICK_START),1)
++ifneq ($(WINDOWS)$(ESP_STAGE2),11)
++$(error WINDOWS_STICK_START requires WINDOWS=1 ESP_STAGE2=1)
++endif
++CFG += WINDOWS_STICK_START
++endif
++
+ # J704 (Mac17,2) image chainloaded by a host over a small resident: move above the resident's
+ # zone at entry, like an M3 ESP stage 2 (start.S), so .bss and stacks stay clear of the live
+ # coprocessor __OS_LOG buffers iBoot placed 0x340000 past the resident's base. start.S runs
+@@ -374,7 +384,7 @@ HV_OBJECTS := $(patsubst %,hv/windows/%, \
+ 	hv.o hv_platform.o hv_sleep.o hv_fb_shadow.o hv_soc_sleep.o hv_s2r.o hv_s2r_cpu.o hv_s2r_t8142.o hv_s2r_t8142_commit.o hv_s2r_t8142_dispext.o hv_s2r_t8142_engines.o hv_s2r_extoff.o hv_s2r_extoff_t8142.o hv_s2r_t8142_gpu.o hv_s2r_smc.o hv_s2r_mtp.o hv_s2r_mtp_dart.o hv_s2r_sep.o hv_s2r_ans.o hv_s2r_pmp.o hv_s2r_t8142_pcie.o hv_s2r_aic.o hv_s2r_clock.o hv_s2r_soc.o hv_vcpu_snapshot.o hv_aic.o hv_asm.o hv_exc.o hv_exc_gic.o hv_exc_undef.o hv_exc_sysreg.o hv_vgic.o hv_psci.o \
+ 	windows_n1.o hv_xfer.o hv_dart_gen3_tlbi.o \
+ 	hv_aic_alias.o hv_gic_cpuif.o hv_shadow_s2.o hv_sw_vel2.o hv_nv2.o fb_capture.o windows_compat.o serial_capture.o mtp_handoff.o \
+-	hv_audio_j813.o hv_sep_j804.o hv_secboot.o \
++	hv_audio_j813.o hv_sep_j804.o hv_secboot.o hv_ssd_lock.o \
+ 	hv_logstrip.o windows_gpu_fw.o \
+ 	mtp_scm.o mtp_dart_t8152.o mtp_bringup.o hv_mtp_t8152.o) \
+ 	hv/hv_vm.o hv/hv_virtio.o hv/hv_vuart.o hv/hv_wdt.o hv/hv_sprr.o
+diff --git a/docs/windows-launcher.md b/docs/windows-launcher.md
+index 69921169..34b2182b 100644
+--- a/docs/windows-launcher.md
++++ b/docs/windows-launcher.md
+@@ -5,6 +5,38 @@ that every Apple Silicon Mac is supported or tested. Normal Aura guest loading
+ keeps its existing behavior. Windows requires an explicitly built Windows
+ personality and a matching Mu image.
+ 
++## The internal SSD is locked unless the profile says otherwise
++
++`internal_storage` is `blocked` when a profile does not name it. The launcher then removes
++`/arm-io/ans` and `/arm-io/sart-ans` from the guest ADT and keeps every 16 KiB page that holds
++one of their registers out of stage 2, also where a page is shared with a device in
++`SSD_LOCK_NEIGHBOURS`. Before guest entry it reads the map back from the target. It does not
++start Windows if one of those pages is still mapped, if the SSD was not found, or if the lock
++would close registers of any other device. `guest` gives Windows the SSD.
++
++## One start file for a USB stick (T8152)
++
++`make RELEASE=1 WINDOWS=1 CHAINLOADING=1 ESP_STAGE2=1 WINDOWS_STICK_START=1` builds an image that
++starts Windows without a host and without an EFI partition. The Mu firmware is packed (gzip) behind
++`aura.bin`; the firmware reads Windows from a stick in a USB-C port that is a host (usb-drd1 and
++usb-drd3; their port controllers are woken so that the stick has power).
++
++- `src/nvme.c` reads and writes no register of the internal SSD in this build.
++- `hv/windows/hv_ssd_lock.c` is the lock above, on the target: the same nodes leave the guest ADT
++  and the same pages leave stage 2. The guest does not start if the read-back finds one open.
++- The guest compatibility of the launcher's `t8152-pmu-undef` is on.
++- The keyboard and trackpad (MTP) are not prepared: `/chosen/aura,windows-mtp-disabled` is 1.
++
++- The guest gets the largest stretch of RAM that touches no area of `/chosen/carveout-memory-map`
++  or `/chosen/memory-map` (every T8152 start with `winmu=`, too). On J804 that is
++  `[0x1014c000000, 0x1078d500000)`, 25 GiB of 32: most of the RAM from 0.5 to 5 GiB is reserved.
++
++Tests: `tests/python/test_windows_stick_start.py`, `tests/python/test_windows_ssd_lock_native.py`,
++`tests/python/test_windows_t8152_guest_ram.py`.
++Started on a J804 on 2026-12-28, before the last point: it found no RAM for the guest and stopped
++before the firmware. Started again the same day with that point: the firmware ran for about 44 ms, then
++a guest SError (ESR 0xbe000000) stopped it. Its address is not known: L2C_ERR_ADR is not read on T8152.
++
+ ## Failure model, before implementation
+ 
+ - A normal, old or incompatible Aura resident must be rejected before changing
+diff --git a/proxyclient/aura/hv/__init__.py b/proxyclient/aura/hv/__init__.py
+index f3028a85..ffa33a40 100644
+--- a/proxyclient/aura/hv/__init__.py
++++ b/proxyclient/aura/hv/__init__.py
+@@ -115,6 +115,10 @@ class HV(Reloadable):
+         self.windows_exit_breaks = 0
+         self.windows_usb = "disabled"
+         self.windows_usb_removed = []
++        self.windows_internal_storage = "guest"
++        self.windows_internal_storage_receipt = None
++        self._windows_ssd_blocked = []
++        self._windows_ssd_words = []
+         self.windows_n1 = "disabled"
+         self.windows_mtp = "disabled"
+         self.windows_cpufreq = "disabled"
+@@ -1834,6 +1838,9 @@ class HV(Reloadable):
+             self.add_tracer(irange(r.parent_addr, r.size), "HW", TraceMode.OFF)
+ 
+         if self.windows:
++            # RESERVED outranks the wide mapping above, so these addresses stay unmapped.
++            for base, size in self._windows_ssd_blocked:
++                self.add_tracer(irange(base, size), "SSD-LOCK", TraceMode.RESERVED)
+             # Preserve C-owned HCR/HACR/MDCR and timer/PMU policy. The generic
+             # host setup below is for the ordinary Aura guest personality.
+             self.map_vuart()
+@@ -2066,7 +2073,17 @@ class HV(Reloadable):
+                 path = "/arm-io/" + node.name
+                 del self.adt[path]
+                 removed.add(path)
++        aliases_removed = self._drop_windows_adt_references(removed)
++        chosen = self.adt["/chosen"]
++        chosen._properties[USB_DISABLED_PROPERTY] = 1
++        chosen._types[USB_DISABLED_PROPERTY] = (Int32ul, False)
++        self.windows_usb_removed = sorted(removed) + aliases_removed
++        for path in self.windows_usb_removed:
++            print(f"Windows USB disabled: removed {path}")
+ 
++    def _drop_windows_adt_references(self, removed):
++        """Drop the aliases and console paths that point into the removed nodes.
++        Returns the paths of the removed aliases, sorted."""
+         def reference(value):
+             if isinstance(value, bytes):
+                 try:
+@@ -2103,11 +2120,83 @@ class HV(Reloadable):
+         for key in ("stdout-path", "stdin-path", "linux,stdout-path"):
+             if key in chosen._properties and removed_reference(chosen._properties[key]):
+                 del chosen._properties[key]
+-        chosen._properties[USB_DISABLED_PROPERTY] = 1
+-        chosen._types[USB_DISABLED_PROPERTY] = (Int32ul, False)
+-        self.windows_usb_removed = sorted(removed) + ["/aliases/" + key for key in sorted(aliases_removed)]
+-        for path in self.windows_usb_removed:
+-            print(f"Windows USB disabled: removed {path}")
++        return ["/aliases/" + key for key in sorted(aliases_removed)]
++
++    # These share a register window with the SSD and lose that window while it is locked.  No
++    # firmware or Windows driver uses them there; any other device stops the launch.
++    SSD_LOCK_NEIGHBOURS = {"error-handler", "soc-misc", "pmgr", "pmgr-child", "sio", "avd", "ane", "ane1"}
++
++    def _lock_windows_internal_storage(self):
++        """Policy "blocked": the guest neither finds nor reaches the internal SSD.
++
++        Mu and Windows find the SSD through /arm-io/ans and /arm-io/sart-ans, so both nodes
++        leave the guest ADT.  That only hides it, so init() also keeps every page that holds one
++        of its registers out of stage 2, and start() reads the map back before guest entry.
++        Whole pages: next to a page mapped in part, the resident would emulate an access that
++        starts in the open part to its end, also where that runs into the closed part.
++        """
++        policy = self.windows_internal_storage
++        if policy not in ("guest", "blocked"):
++            raise ValueError(f"unknown internal storage policy {policy!r}")
++        self._windows_ssd_blocked, self._windows_ssd_words = [], []
++        self.windows_internal_storage_receipt = {"policy": policy}
++        if policy == "guest":
++            return
++
++        paths = ("/arm-io/ans", "/arm-io/sart-ans")
++        for path in paths:
++            if path not in self.adt:
++                raise ValueError(f"cannot lock the internal SSD: {path} is not in the ADT")
++        ans = self.adt[paths[0]]
++        required = {(paths[0], 0), (paths[0], 9 if "nvme-secure-bar" in ans._properties else 3),
++                    (paths[1], 0)}
++        if "iop,ascwrap-v8" in getattr(ans, "compatible", ()):
++            required.add((paths[0], 2))  # the coprocessor's mailbox
++        registers = {(path, index): self.adt[path].get_reg(index)
++                     for path in paths for index in range(len(self.adt[path].reg))}
++        missing = required - {key for key, (_, size) in registers.items() if size}
++        if missing:
++            raise ValueError(f"cannot lock the internal SSD: no register window for {sorted(missing)}")
++        for path in paths:
++            del self.adt[path]
++
++        others, neighbours = self.adt.build_addr_lookup(), set()
++        for key in sorted(registers):
++            base, size = registers[key]
++            if not size:
++                continue
++            start, stop = align_down(base), align_up(base + size)
++            for _, devices in others.overlaps(range(start, stop)):
++                neighbours.update(name.rsplit("[", 1)[0] for name, _ in devices)
++            self._windows_ssd_blocked.append((start, stop - start))
++            self._windows_ssd_words += [base, base + size - 4]
++        unknown = neighbours - self.SSD_LOCK_NEIGHBOURS
++        if unknown:
++            raise ValueError("cannot lock the internal SSD: that would also close registers of "
++                             + ", ".join(sorted(unknown)))
++        self.windows_internal_storage_receipt.update(
++            removed=list(paths) + self._drop_windows_adt_references(set(paths)),
++            blocked=[[hex(base), hex(size)] for base, size in self._windows_ssd_blocked],
++            also_closed_for=sorted(neighbours), verified=False)
++
++    def _verify_windows_ssd_lock(self):
++        """Read stage 2 back from the target: no page of the SSD may be mapped at guest entry.
++        This runs after hv_init(), so it is no WindowsLaunchRefused: start over from power-off."""
++        if self.windows_internal_storage != "blocked":
++            print("Windows internal SSD: NOT LOCKED, the guest can reach it")
++            return
++        pages = [page for base, size in self._windows_ssd_blocked
++                 for page in range(base, base + size, 0x4000)]
++        ends = [page + offset for page in pages for offset in (0, 0x3ffc)]
++        for address in ends + self._windows_ssd_words:
++            if self.p.hv_pt_walk(address) != 0:
++                raise RuntimeError(
++                    f"the internal SSD is still reachable at {address:#x}; Windows not started")
++        if not pages:
++            raise RuntimeError("the internal SSD lock covers nothing; Windows not started")
++        self.windows_internal_storage_receipt["verified"] = True
++        print(f"Windows internal SSD: LOCKED ({len(self._windows_ssd_blocked)} register windows, "
++              f"{len(pages)} pages read back)")
+ 
+     def set_windows_n1_handshake(self, value):
+         """N1: after P_HV_WINDOWS_N1_PREPARE returned 0, add /chosen/aura,windows-n1-v1
+@@ -2169,6 +2258,7 @@ class HV(Reloadable):
+     def setup_adt(self):
+         if self.windows:
+             self._strip_windows_usb_nodes()
++            self._lock_windows_internal_storage()
+             from ..windows import (N1_BYTES, N1_PROPERTY, MTP_DISABLED_PROPERTY, MTP_PROFILES,
+                                    PSCI_SUSPEND_PROPERTY, S0IX_PROPERTY, HIBER_WRITE_PROPERTY,
+                                    CPUFREQ_PROPERTY, cpufreq_handoff_marker,
+@@ -2680,6 +2770,8 @@ class HV(Reloadable):
+ 
+         print("Updating page tables...")
+         self.pt_update()
++        if self.windows:
++            self._verify_windows_ssd_lock()
+ 
+         if not self.windows:
+             adt_blob = self.adt.build()
+diff --git a/proxyclient/aura/windows.py b/proxyclient/aura/windows.py
+index 654ea8da..0bb9b664 100644
+--- a/proxyclient/aura/windows.py
++++ b/proxyclient/aura/windows.py
+@@ -459,6 +459,7 @@ class LaunchPlan:
+     on_poweroff: str = "stay"
+     gic_cpuif: str = "carrier"
+     nested_el2: bool = False
++    internal_storage: str = "blocked"  # key absent: the guest cannot reach the internal SSD
+     winsleep: bool = False
+     winhib: bool = False
+ 
+@@ -584,7 +585,8 @@ def plan_profile(filename):
+     require(set(profile) <= {"schema", "name", "target", "mu", "append", "framebuffer", "boot_args",
+                              "guest_compatibility", "usb", "n1", "reserved_memory", "serial", "mtp", "cpufreq",
+                              "xfer", "ecpu_boot_state", "unified_display", "tso", "pcie",
+-                             "on_reset", "on_poweroff", "gic_cpuif", "nested_el2"},
++                             "on_reset", "on_poweroff", "gic_cpuif", "nested_el2",
++                             "internal_storage"},
+             "unknown Windows profile field")
+     require(isinstance(profile.get("name"), str) and 0 < len(profile["name"]) <= 80, "profile name is required")
+     target = profile.get("target")
+@@ -776,6 +778,8 @@ def plan_profile(filename):
+             "nested_el2 requires a supported Apple Silicon FEAT_NV2 chip")
+     if nested_el2:
+         gic_cpuif = "software"
++    internal_storage = profile.get("internal_storage", "blocked")
++    require(internal_storage in ("blocked", "guest"), "internal_storage must be blocked or guest")
+     boot_args = profile.get("boot_args", "")
+     require(isinstance(boot_args, str) and len(boot_args.encode("ascii")) <= 255 and "\0" not in boot_args,
+             "boot_args must be at most 255 ASCII bytes without NUL")
+@@ -793,7 +797,8 @@ def plan_profile(filename):
+                       tuple(reserved), boot_args, serial, mtp, cpufreq, xfer,
+                       ecpu_boot_state=ecpu_boot_state, unified_display=unified_display, tso=tso,
+                       pcie=pcie, on_reset=on_reset, on_poweroff=on_poweroff,
+-                      gic_cpuif=gic_cpuif, nested_el2=nested_el2)
++                      gic_cpuif=gic_cpuif, nested_el2=nested_el2,
++                      internal_storage=internal_storage)
+ 
+ 
+ T8152_CHIP = 0x8152
+@@ -1399,6 +1404,7 @@ class HardwareSession:
+         preflight.iodev = self.proxy.iodev_whoami()
+         preflight.emulate_sprr = False
+         preflight.windows_usb = plan.usb
++        preflight.windows_internal_storage = getattr(plan, "internal_storage", "blocked")
+         preflight.windows_n1 = plan.n1
+         preflight.windows_mtp = plan.mtp
+         preflight.windows_cpufreq = plan.cpufreq
+@@ -1438,6 +1444,7 @@ class HardwareSession:
+         self.hv.windows_framebuffer = plan.framebuffer
+         self.hv.windows_guest_compatibility = plan.guest_compatibility
+         self.hv.windows_usb = plan.usb
++        self.hv.windows_internal_storage = getattr(plan, "internal_storage", "blocked")
+         self.hv.windows_n1 = plan.n1
+         self.hv.windows_mtp = plan.mtp
+         self.hv.windows_cpufreq = plan.cpufreq
+@@ -1493,6 +1500,7 @@ class HardwareSession:
+         record = {"guest_base": hex(self.hv.guest_base), "entry": hex(self.hv.entry),
+                   "bootargs": hex(self.hv.guest_base + self.hv.bootargs_off),
+                   "usb": plan.usb, "usb_removed": self.hv.windows_usb_removed,
++                  "internal_storage": self.hv.windows_internal_storage_receipt,
+                   "n1": self.hv.windows_n1_handoff, "memory_preflight": self.hv.windows_memory_guard,
+                   "mtp": {"profile": plan.mtp, "prepared": self.hv.windows_mtp_ready},
+                   "cpufreq": cpufreq}
+@@ -1505,6 +1513,9 @@ class HardwareSession:
+         return record
+ 
+     def start(self):
++        planned = getattr(getattr(self, "_resolved_plan", None), "internal_storage", "blocked")
++        require(self.hv.windows_internal_storage == planned,
++                "the hypervisor's internal storage policy is not the profile's")
+         return self.hv.start()
+ 
+     def system_reset(self):
+diff --git a/src/bringup_t8152.c b/src/bringup_t8152.c
+index a8da3a15..31bf42a3 100644
+--- a/src/bringup_t8152.c
++++ b/src/bringup_t8152.c
+@@ -513,6 +513,25 @@ int t8152_usb_prep(void)
+     return ret;
+ }
+ 
++int t8152_usb_wake_hosts(void)
++{
++    char bus[32], path[48];
++    int woken = 0;
++
++    for (size_t i = 0; i < ARRAY_SIZE(t8152_usb); i++) {
++        const struct t8152_usb *u = &t8152_usb[i];
++        if (!t8152_usb_described(u) || !t8152_hpm_find(u, bus, sizeof(bus), path, sizeof(path)))
++            continue;
++        if (!t8152_usb_is_up(u)) {
++            printf("t8152: %s: host not up: left as it is\n", path);
++        } else if (!t8152_hpm_wake(bus, path)) {
++            printf("t8152: %s: woken to S0\n", path);
++            woken++;
++        }
++    }
++    return woken;
++}
++
+ /* What t8152_usb_reset_early() did with the controllers of usb-drd0 and t8152_usb[]. */
+ static struct {
+     bool done;  /* nothing more to do */
+diff --git a/src/bringup_t8152.h b/src/bringup_t8152.h
+index ccb43ad6..ebe899ca 100644
+--- a/src/bringup_t8152.h
++++ b/src/bringup_t8152.h
+@@ -14,6 +14,11 @@ int t8152_usb_handoff(const void *fdt);
+  */
+ void t8152_usb_reset_early(const void *fdt);
+ void t8152_usb_reset_early_wait(void);
++/*
++ * For an operating system that has no port controller driver yet: wake the controllers of the ports
++ * that t8152_usb_prep() made hosts, so that they power what is plugged in. Returns how many.
++ */
++int t8152_usb_wake_hosts(void);
+ int t8152_pcie_prep(void);
+ int t8152_n1_power(void);
+ int t8152_sdreader_power(void);
+diff --git a/src/hv/windows/hv.c b/src/hv/windows/hv.c
+index 46ab4adc..79ad81a2 100644
+--- a/src/hv/windows/hv.c
++++ b/src/hv/windows/hv.c
+@@ -5,6 +5,7 @@
+ #include "aic.h"
+ #include "assert.h"
+ #include "boot_options.h"
++#include "bringup_t8152.h"
+ #include "cpu_regs.h"
+ #include "cpufreq.h"
+ #include "ctxr_exec.h"
+@@ -35,6 +36,7 @@
+ #include "hv_sep_j804.h"
+ #include "hv_sleep.h"
+ #include "hv_soc_sleep.h"
++#include "hv_ssd_lock.h"
+ #include "hv_sw_vel2.h"
+ #include "hv_trial.h"
+ #include "malloc.h"
+@@ -52,6 +54,7 @@
+ #include "tick_deadline.h"
+ #include "tps6598x.h"
+ #include "usb.h"
++#include "usb_cdc.h"
+ #include "utils.h"
+ #include "wdt.h"
+ #include "windows_gpu_fw.h"
+@@ -538,7 +541,16 @@ void hv_refresh_pmccntr_fastpath(void)
+     const struct hv_soc_caps *caps = hv_soc_caps_get();
+     u64 flags = 0;
+ 
+-    if (caps->supports_sysreg_fastpath && !hv_nv2_cpu_armed()) {
++    /*
++     * Where aura redirects the guest's vectors to answer the absent PMUv3 registers, these reads
++     * have to reach hv_exc_sync(): they are how hv_track_t8142_undef_vector() sees a new vector
++     * table in time.  The NT kernel installs its vectors and reads PMCCNTR_EL0 microseconds later;
++     * answered in assembly, the ID register reads in between go unseen, the once-per-second tick is
++     * too late, and Windows stops before any driver starts.
++     */
++    bool tracks_vectors = hv_absent_pmuv3() && hv_windows_guest_compat_enabled();
++
++    if (caps->supports_sysreg_fastpath && !hv_nv2_cpu_armed() && !tracks_vectors) {
+         flags |= BIT(HV_FASTPATH_CNTVCT_BIT) | BIT(HV_FASTPATH_CNTP_RO_BIT);
+ #ifdef ENABLE_VGIC_MODULE
+         flags |= BIT(HV_FASTPATH_ARCH_IDREGS_BIT);
+@@ -2570,6 +2582,61 @@ static bool hv_windows_j313_gpu_handoff(u64 mem_top, struct hv_j313_gpu_regions
+     return true;
+ }
+ 
++/*
++ * T8152: make [*base, *top) its largest stretch without firmware-reserved RAM, so that neither Mu's
++ * PrePi stack nor Windows uses any. iBoot lists that RAM in no particular order, and not only at
++ * the ends: on J804 most of the RAM from 0.5 to 5 GiB is reserved (region-id-46 to -349), then
++ * 25 GiB are free up to the MTE tag storage (region-id-218). Nothing free: *base = *top.
++ */
++static void hv_t8152_largest_free_ram(u64 *base, u64 *top)
++{
++    static const char *const maps[] = {"/chosen/carveout-memory-map", "/chosen/memory-map"};
++    u64 ram = cur_boot_args.phys_base, ram_end = ram + cur_boot_args.mem_size;
++    u64 pos = *base, end = *top, best = end, best_end = end;
++
++    while (pos < end) {
++        u64 next = end; /* the first reserved byte above pos */
++        u64 taken = 0;  /* the end of the reserved RAM that holds pos */
++
++        for (size_t m = 0; m < ARRAY_SIZE(maps); m++) {
++            int node = adt_path_offset(adt, maps[m]);
++            if (node < 0)
++                continue;
++            ADT_FOREACH_PROPERTY(adt, node, prop)
++            {
++                u64 r[2];
++                if (prop->size != sizeof(r))
++                    continue;
++                memcpy(r, prop->value, sizeof(r));
++                u64 r_end = r[0] + r[1];
++                /* The entry that is the usable RAM itself (region-id-24) reserves nothing. */
++                if (!r[1] || r_end < r[0] || (r[0] <= ram && r_end >= ram_end))
++                    continue;
++                if (r[0] > pos)
++                    next = min(next, r[0]);
++                else if (r_end > pos)
++                    taken = max(taken, r_end);
++            }
++        }
++        if (taken >= end)
++            break;
++        if (taken) {
++            pos = ALIGN_UP(taken, 16UL << 20);
++            continue;
++        }
++        u64 free_end = ALIGN_DOWN(next, SZ_16K);
++        if (free_end > pos && free_end - pos > best_end - best) {
++            best = pos;
++            best_end = free_end;
++        }
++        pos = next;
++    }
++    printf("HV: T8152: largest free RAM in [0x%lx, 0x%lx): [0x%lx, 0x%lx), %lu MiB\n", *base, *top,
++           best, best_end, (best_end - best) >> 20);
++    *base = best;
++    *top = best_end;
++}
++
+ int hv_boot_windows_mu_standalone(void *mu_image, size_t mu_size)
+ {
+     if (!mu_image || !mu_size) {
+@@ -2603,6 +2670,13 @@ int hv_boot_windows_mu_standalone(void *mu_image, size_t mu_size)
+     }
+ 
+     hv_standalone_prepare_board();
++#ifdef WINDOWS_STICK_START
++    if (!t8152_usb_wake_hosts())
++        printf("HV: no USB-C port has power for a stick\n");
++    /* Aura's own device on USB0 ends as before any next stage: hv_init() resets the controller. */
++    usb_cdc_cleanup();
++    usb_t8152_handoff();
++#endif
+ 
+     const struct hv_soc_caps *caps = hv_soc_caps_get();
+     u64 flags = HV_WINDOWS_TSO;
+@@ -2610,6 +2684,11 @@ int hv_boot_windows_mu_standalone(void *mu_image, size_t mu_size)
+         flags |= HV_WINDOWS_FB_SHADOW;
+     if (caps->standalone_cpufreq_init)
+         flags |= HV_WINDOWS_CPUFREQ;
++#ifdef WINDOWS_STICK_START
++    /* As the launcher's t8152-pmu-undef: Windows reads PMU registers that this chip has not. */
++    if (caps->absent_pmuv3)
++        flags |= HV_WINDOWS_GUEST_COMPAT;
++#endif
+     if (hv_windows_configure(flags) < 0) {
+         printf("HV: standalone hv_windows_configure(0x%lx) failed\n", flags);
+         standalone_mu_active = false;
+@@ -2670,33 +2749,8 @@ int hv_boot_windows_mu_standalone(void *mu_image, size_t mu_size)
+      */
+     u64 mem_top = cur_boot_args.phys_base + cur_boot_args.mem_size;
+     u64 guest_phys_base = ALIGN_UP(heapblock_high_water() + (64UL << 20), 16UL << 20);
+-    if (chip_id == T8152) {
+-        /*
+-         * Trim [guest_phys_base, mem_top) clear of /chosen/carveout-memory-map
+-         * entries (e.g. MTE tag storage region-id-218 at the top of RAM) so
+-         * neither Mu's PrePi stack nor Windows uses firmware-reserved RAM.
+-         */
+-        int cnode = adt_path_offset(adt, "/chosen/carveout-memory-map");
+-        if (cnode >= 0) {
+-            ADT_FOREACH_PROPERTY(adt, cnode, prop)
+-            {
+-                u64 r[2];
+-                if (prop->size != sizeof(r))
+-                    continue;
+-                memcpy(r, prop->value, sizeof(r));
+-                if (!r[1] || r[0] + r[1] < r[0] ||
+-                    (r[0] == cur_boot_args.phys_base && r[1] == cur_boot_args.mem_size))
+-                    continue;
+-                u64 r_end = r[0] + r[1];
+-                if (r[0] <= cur_boot_args.phys_base && r_end >= mem_top)
+-                    continue;
+-                if (r[0] <= guest_phys_base && r_end > guest_phys_base)
+-                    guest_phys_base = ALIGN_UP(r_end, 16UL << 20);
+-                else if (r[0] > guest_phys_base && r[0] < mem_top)
+-                    mem_top = ALIGN_DOWN(r[0], SZ_16K);
+-            }
+-        }
+-    }
++    if (chip_id == T8152)
++        hv_t8152_largest_free_ram(&guest_phys_base, &mem_top);
+     size_t adt_cap = ALIGN_UP(cur_boot_args.devtree_size + SZ_16K, SZ_16K);
+     hv_windows_hib_fb = 0;
+     if (hv_windows_hib_requested) {
+@@ -2841,6 +2895,22 @@ int hv_boot_windows_mu_standalone(void *mu_image, size_t mu_size)
+         standalone_mu_active = false;
+         return -1;
+     }
++#ifdef WINDOWS_STICK_START
++    /*
++     * The keyboard's and trackpad's coprocessor is not prepared here. The SSD's nodes go last: the
++     * insertions above take offsets from the live tree.
++     */
++    struct hv_ssd_lock ssd_lock;
++    u32 mtp_disabled = 1;
++    if (!hv_windows_adt_set_or_insert(guest_adt, &guest_adt_size, adt_cap, "/chosen",
++                                      "aura,windows-mtp-disabled", &mtp_disabled,
++                                      sizeof(mtp_disabled)))
++        printf("HV: standalone failed to insert /chosen/aura,windows-mtp-disabled\n");
++    if (hv_ssd_lock_prepare(guest_adt, &guest_adt_size, &ssd_lock)) {
++        standalone_mu_active = false;
++        return -1;
++    }
++#endif
+     memcpy(mu_base, mu_image, mu_size);
+ 
+     *guest_ba = cur_boot_args;
+@@ -2917,10 +2987,23 @@ int hv_boot_windows_mu_standalone(void *mu_image, size_t mu_size)
+         }
+     }
+ 
++#ifdef WINDOWS_STICK_START
++    /* After the last mapping: nothing opens these pages again. */
++    if (hv_ssd_lock_close(&ssd_lock)) {
++        standalone_mu_active = false;
++        return -1;
++    }
++#endif
+     sysop("dsb ishst");
+     sysop("tlbi vmalls12e1is");
+     sysop("dsb ish");
+     sysop("isb");
++#ifdef WINDOWS_STICK_START
++    if (hv_ssd_lock_verify(&ssd_lock)) {
++        standalone_mu_active = false;
++        return -1;
++    }
++#endif
+ 
+     /*
+      * Point of no return: all fallible setup has succeeded. Retire Aura's USB
+diff --git a/src/hv/windows/hv_ssd_lock.c b/src/hv/windows/hv_ssd_lock.c
+new file mode 100644
+index 00000000..d8f1d8af
+--- /dev/null
++++ b/src/hv/windows/hv_ssd_lock.c
+@@ -0,0 +1,341 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++
++#include "hv_ssd_lock.h"
++#include "adt.h"
++#include "string.h"
++#include "utils.h"
++
++int hv_unmap(u64 from, u64 size);
++u64 hv_pt_walk(u64 addr);
++
++#define PAGE           ((u64)SZ_16K)
++#define PAGE_START(a)  ((a) & ~(PAGE - 1))
++#define PAGE_END(a, s) PAGE_START((a) + (s) + PAGE - 1)
++#define MAX_DEPTH      8 /* adt_get_reg()'s limit */
++#define MAX_ALIASES    512
++
++static const char *const ssd_nodes[] = {"ans", "sart-ans"}; /* below /arm-io */
++
++/*
++ * These share a register window with the SSD and lose that window while it is locked. No firmware
++ * or Windows driver uses them there; any other device stops the start.
++ */
++static const char *const neighbours[] = {"error-handler", "soc-misc", "pmgr", "pmgr-child",
++                                         "sio",           "avd",      "ane",  "ane1"};
++
++static bool listed(const char *name, const char *const *list, size_t count)
++{
++    for (size_t i = 0; i < count; i++)
++        if (!strcmp(name, list[i]))
++            return true;
++    return false;
++}
++
++/*
++ * The guest's device tree. aura's reader (adt.h) reads the live tree whatever it is passed, so the
++ * copy gets one of its own: offsets into it, 0 for none (the root is no node's child).
++ */
++struct list {
++    u8 *base;
++    size_t size;
++};
++
++static u32 get32(const struct list *l, size_t off)
++{
++    u32 val;
++    memcpy(&val, l->base + off, sizeof(val));
++    return val;
++}
++
++static void put32(struct list *l, size_t off, u32 val)
++{
++    memcpy(l->base + off, &val, sizeof(val));
++}
++
++#define PROP_HDR sizeof(struct adt_property)
++#define NODE_HDR sizeof(struct adt_node_hdr)
++
++static size_t prop_end(const struct list *l, size_t off)
++{
++    if (off > l->size || l->size - off < PROP_HDR)
++        return 0;
++    u64 len = ((u64)get32(l, off + 32) + 3) & ~3UL;
++    return len <= l->size - off - PROP_HDR ? off + PROP_HDR + len : 0;
++}
++
++/* Where a node's children start. */
++static size_t props_end(const struct list *l, size_t node)
++{
++    if (node > l->size || l->size - node < NODE_HDR)
++        return 0;
++    size_t off = node + NODE_HDR;
++    for (u32 n = get32(l, node); n && off; n--)
++        off = prop_end(l, off);
++    return off;
++}
++
++static size_t node_end(const struct list *l, size_t node, int depth)
++{
++    size_t off = depth <= MAX_DEPTH ? props_end(l, node) : 0;
++    if (!off)
++        return 0;
++    for (u32 n = get32(l, node + 4); n && off; n--)
++        off = node_end(l, off, depth + 1);
++    return off;
++}
++
++static size_t find_prop(const struct list *l, size_t node, const char *name)
++{
++    size_t off = node + NODE_HDR;
++    for (u32 n = get32(l, node); n; n--, off = prop_end(l, off))
++        if (!strncmp((const char *)l->base + off, name, 32))
++            return off;
++    return 0;
++}
++
++static size_t find_child(const struct list *l, size_t node, const char *name)
++{
++    size_t len = strlen(name) + 1, off = props_end(l, node);
++    for (u32 n = get32(l, node + 4); n; n--, off = node_end(l, off, 0)) {
++        size_t prop = find_prop(l, off, "name");
++        if (prop && get32(l, prop + 32) >= len && !memcmp(l->base + prop + PROP_HDR, name, len))
++            return off;
++    }
++    return 0;
++}
++
++/* Take [from, to) out; count: the node header's count of what that was. */
++static void cut(struct list *l, size_t from, size_t to, size_t count)
++{
++    memmove(l->base + from, l->base + to, l->size - to);
++    l->size -= to - from;
++    put32(l, count, get32(l, count) - 1);
++}
++
++/* An alias or a console path: a path or an alias, with or without a tree's name and options. */
++static bool leads_to_ssd(const struct list *l, size_t aliases, size_t prop, int depth)
++{
++    char buf[128], *path = buf, *end;
++    size_t len = strnlen((const char *)l->base + prop + PROP_HDR, get32(l, prop + 32));
++
++    if (len >= sizeof(buf))
++        len = sizeof(buf) - 1;
++    memcpy(buf, l->base + prop + PROP_HDR, len);
++    buf[len] = 0;
++    if (!strncmp(path, "IODeviceTree:", 13))
++        path += 13;
++    if ((end = strchr(path, ':')))
++        *end = 0;
++    for (end = path + strlen(path); end > path && end[-1] == '/';)
++        *--end = 0;
++    if (!strncmp(path, "/device-tree/", 13))
++        path += 12;
++    if (!strncmp(path, "/arm-io/", 8)) {
++        path += 8;
++        if ((end = strchr(path, '/')))
++            *end = 0;
++        return listed(path, ssd_nodes, ARRAY_SIZE(ssd_nodes));
++    }
++    size_t alias = aliases && *path && depth < MAX_DEPTH ? find_prop(l, aliases, path) : 0;
++    return alias && strcmp(path, "name") && leads_to_ssd(l, aliases, alias, depth + 1);
++}
++
++static int drop_references(struct list *l)
++{
++    static const char *const consoles[] = {"stdout-path", "stdin-path", "linux,stdout-path"};
++    static size_t stale[MAX_ALIASES];
++    u32 count = 0;
++
++    size_t aliases = find_child(l, 0, "aliases");
++    for (size_t i = 0; i < ARRAY_SIZE(consoles); i++) {
++        size_t chosen = find_child(l, 0, "chosen");
++        size_t prop = chosen ? find_prop(l, chosen, consoles[i]) : 0;
++        if (prop && leads_to_ssd(l, aliases, prop, 0)) {
++            cut(l, prop, prop_end(l, prop), chosen);
++            aliases = find_child(l, 0, "aliases");
++        }
++    }
++    if (!aliases)
++        return 0;
++    /* All of them are looked up before the first goes: one alias can lead through another. */
++    size_t off = aliases + NODE_HDR;
++    for (u32 n = get32(l, aliases); n; n--, off = prop_end(l, off)) {
++        if (!strncmp((const char *)l->base + off, "name", 32) || !leads_to_ssd(l, aliases, off, 0))
++            continue;
++        if (count == MAX_ALIASES)
++            return -1;
++        stale[count++] = off;
++    }
++    while (count--)
++        cut(l, stale[count], prop_end(l, stale[count]), aliases);
++    return 0;
++}
++
++static int remove_ssd(u8 *guest_adt, size_t *guest_adt_size)
++{
++    struct list l = {guest_adt, *guest_adt_size};
++
++    /* Every offset below is one this walk has been over. */
++    if (node_end(&l, 0, 0) == 0) {
++        printf("HV: SSD lock: the guest's device tree is damaged\n");
++        return -1;
++    }
++    for (size_t i = 0; i < ARRAY_SIZE(ssd_nodes); i++) {
++        size_t arm_io = find_child(&l, 0, "arm-io");
++        size_t node = arm_io ? find_child(&l, arm_io, ssd_nodes[i]) : 0;
++        if (!node) {
++            printf("HV: SSD lock: /arm-io/%s is not in the guest's device tree\n", ssd_nodes[i]);
++            return -1;
++        }
++        for (; node; node = find_child(&l, arm_io, ssd_nodes[i]))
++            cut(&l, node, node_end(&l, node, 0), arm_io + 4);
++    }
++    if (drop_references(&l)) {
++        printf("HV: SSD lock: too many aliases\n");
++        return -1;
++    }
++    *guest_adt_size = l.size;
++    return 0;
++}
++
++/* The register windows of one SSD node, out of the live tree; bit i of required: reg[i] counts. */
++static int find_windows(struct hv_ssd_lock *lock, const char *path, u32 required)
++{
++    int trace[MAX_DEPTH];
++    u32 len = 0;
++    int node = adt_path_offset_trace(adt, path, trace);
++    if (node < 0 || !adt_getprop(adt, node, "reg", &len) || len % 16 || len / 16 > 32) {
++        printf("HV: SSD lock: no usable %s in the device tree\n", path);
++        return -1;
++    }
++    for (u32 i = 0; i < len / 16; i++) {
++        u64 base, size;
++        if (adt_get_reg(adt, trace, "reg", i, &base, &size) < 0) {
++            printf("HV: SSD lock: %s reg[%u] unreadable\n", path, i);
++            return -1;
++        }
++        if (!size)
++            continue;
++        if (lock->count == HV_SSD_LOCK_WINDOWS || base + size + PAGE < base) {
++            printf("HV: SSD lock: %s reg[%u] 0x%lx+0x%lx is one too many or too long\n", path, i,
++                   base, size);
++            return -1;
++        }
++        lock->window[lock->count].base = base;
++        lock->window[lock->count++].size = size;
++        required &= ~BIT(i);
++    }
++    if (required) {
++        printf("HV: SSD lock: %s has no register window for 0x%x\n", path, required);
++        return -1;
++    }
++    return 0;
++}
++
++/* Does any device but the SSD and the neighbours above have a register in the pages that close? */
++static int check_neighbours(const struct hv_ssd_lock *lock, int node, int *trace, int depth)
++{
++    ADT_FOREACH_CHILD(adt, node)
++    {
++        const char *name = adt_get_name(adt, node);
++        if (depth == MAX_DEPTH || !name) {
++            printf("HV: SSD lock: the device tree is damaged or too deep\n");
++            return -1;
++        }
++        if (depth == 1 && listed(name, ssd_nodes, ARRAY_SIZE(ssd_nodes)))
++            continue;
++        trace[depth] = node;
++        if (depth + 1 < MAX_DEPTH)
++            trace[depth + 1] = 0;
++
++        u32 len = 0;
++        if (!adt_getprop(adt, node, "reg", &len))
++            len = 0;
++        for (u32 i = 0; i < len / 4; i++) {
++            u64 base, size;
++            if (adt_get_reg(adt, trace, "reg", i, &base, &size) < 0 || !size)
++                continue;
++            for (u32 w = 0; w < lock->count; w++) {
++                u64 start = PAGE_START(lock->window[w].base);
++                u64 stop = PAGE_END(lock->window[w].base, lock->window[w].size);
++                bool overlaps = base < start ? start - base < size : base < stop;
++                if (overlaps && !listed(name, neighbours, ARRAY_SIZE(neighbours))) {
++                    printf("HV: SSD lock: that would also close registers of %s\n", name);
++                    return -1;
++                }
++            }
++        }
++        if (check_neighbours(lock, node, trace, depth + 1))
++            return -1;
++    }
++    return 0;
++}
++
++int hv_ssd_lock_prepare(u8 *guest_adt, size_t *guest_adt_size, struct hv_ssd_lock *lock)
++{
++    int trace[MAX_DEPTH] = {0};
++    int ans = adt_path_offset(adt, "/arm-io/ans");
++
++    lock->count = 0;
++    if (ans < 0) {
++        printf("HV: SSD lock: /arm-io/ans is not in the device tree\n");
++        return -1;
++    }
++    /* The coprocessor, its mailbox if that is a window of its own, and the NVMe registers. */
++    u32 required = BIT(0) | BIT(adt_get_property(adt, ans, "nvme-secure-bar") ? 9 : 3);
++    if (adt_is_compatible(adt, ans, "iop,ascwrap-v8"))
++        required |= BIT(2);
++    if (find_windows(lock, "/arm-io/ans", required) ||
++        find_windows(lock, "/arm-io/sart-ans", BIT(0)) || check_neighbours(lock, 0, trace, 0) ||
++        remove_ssd(guest_adt, guest_adt_size)) {
++        lock->count = 0;
++        return -1;
++    }
++    return 0;
++}
++
++/*
++ * Whole pages: next to a page mapped in part, the hypervisor would emulate an access that starts
++ * in the open part to its end, also where that runs into the closed part.
++ */
++int hv_ssd_lock_close(const struct hv_ssd_lock *lock)
++{
++    for (u32 i = 0; i < lock->count; i++) {
++        u64 start = PAGE_START(lock->window[i].base);
++        u64 stop = PAGE_END(lock->window[i].base, lock->window[i].size);
++        if (hv_unmap(start, stop - start) < 0) {
++            printf("HV: SSD lock: could not close 0x%lx-0x%lx\n", start, stop);
++            return -1;
++        }
++    }
++    return lock->count ? 0 : -1;
++}
++
++static bool still_open(u64 addr)
++{
++    if (!hv_pt_walk(addr))
++        return false;
++    printf("HV: SSD lock: the internal SSD is still reachable at 0x%lx\n", addr);
++    return true;
++}
++
++int hv_ssd_lock_verify(const struct hv_ssd_lock *lock)
++{
++    u64 pages = 0;
++
++    for (u32 i = 0; i < lock->count; i++) {
++        u64 base = lock->window[i].base, size = lock->window[i].size;
++        for (u64 page = PAGE_START(base); page < PAGE_END(base, size); page += PAGE, pages++)
++            if (still_open(page) || still_open(page + PAGE - 4))
++                return -1;
++        if (still_open(base) || still_open(base + size - 4))
++            return -1;
++    }
++    if (!pages) {
++        printf("HV: SSD lock: it covers nothing\n");
++        return -1;
++    }
++    printf("HV: internal SSD: LOCKED (%u register windows, %lu pages read back)\n", lock->count,
++           pages);
++    return 0;
++}
+diff --git a/src/hv/windows/hv_ssd_lock.h b/src/hv/windows/hv_ssd_lock.h
+new file mode 100644
+index 00000000..e354c63c
+--- /dev/null
++++ b/src/hv/windows/hv_ssd_lock.h
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef HV_SSD_LOCK_H
++#define HV_SSD_LOCK_H
++
++#include "types.h"
++
++/*
++ * A stand-alone Windows start that must not reach the internal SSD: what the launcher's
++ * internal_storage "blocked" does (proxyclient/aura/hv/__init__.py), without a host.
++ *
++ * prepare: takes the SSD (/arm-io/ans, /arm-io/sart-ans, and every alias and console path to
++ *          them) out of the guest's device tree and notes where its registers are.
++ * close:   takes every page with one of those registers out of stage 2. After the last hv_map*().
++ * verify:  reads stage 2 back. Right before guest entry.
++ *
++ * Each returns 0, or -1 with the reason on the console; then the guest must not be entered.
++ */
++#define HV_SSD_LOCK_WINDOWS 16
++
++struct hv_ssd_lock {
++    u32 count;
++    struct {
++        u64 base, size;
++    } window[HV_SSD_LOCK_WINDOWS];
++};
++
++int hv_ssd_lock_prepare(u8 *guest_adt, size_t *guest_adt_size, struct hv_ssd_lock *lock);
++int hv_ssd_lock_close(const struct hv_ssd_lock *lock);
++int hv_ssd_lock_verify(const struct hv_ssd_lock *lock);
++
++#endif
+diff --git a/src/nvme.c b/src/nvme.c
+index d3df087d..45f51eae 100644
+--- a/src/nvme.c
++++ b/src/nvme.c
+@@ -1020,6 +1020,11 @@ static bool nvme_ans_boot_running(bool *reset_taken)
+ 
+ bool nvme_init(void)
+ {
++#ifdef WINDOWS_STICK_START
++    /* The SSD stays as iBoot hands it over: this build reads and writes none of its registers. */
++    printf("nvme: this build does not use the internal SSD\n");
++    return false;
++#endif
+     if (nvme_reboot_required) {
+         printf("nvme: setup failed; reboot required before initialization\n");
+         return false;
+@@ -1489,6 +1494,9 @@ bool nvme_shutdown_for_reset(bool mailbox)
+  */
+ bool nvme_guest_controller_shutdown(void)
+ {
++#ifdef WINDOWS_STICK_START
++    return true; /* the guest cannot reach the SSD either: nothing is in flight */
++#endif
+     int adt_path[8];
+     u64 base = 0, size = 0;
+     int node = adt_path_offset_trace(adt, "/arm-io/ans", adt_path);
+@@ -1792,6 +1800,9 @@ static bool nvme_ans_is_powered(void)
+ int nvme_sart_entries(struct sart_entry *entries, int max, bool *off)
+ {
+     *off = false;
++#ifdef WINDOWS_STICK_START
++    return 0;
++#endif
+     /*
+      * A session handed on running is the next stage's to adopt; entries kept from an earlier
+      * power-off no longer describe it (J713: nvme.sart= beside a live ANS faulted the next stage).
+@@ -1909,6 +1920,9 @@ static int nvme_t8142_storage_gate_off(void)
+ 
+ int nvme_prepare_wake_handoff(void)
+ {
++#ifdef WINDOWS_STICK_START
++    return 0;
++#endif
+     if ((chip_id != T8132 && chip_id != T8142 && chip_id != T6050 && chip_id != T6051 &&
+          chip_id != T8152) ||
+         !nvme_post_m4())
+diff --git a/src/payload.c b/src/payload.c
+index 70a96cab..1a844664 100644
+--- a/src/payload.c
++++ b/src/payload.c
+@@ -856,7 +856,26 @@ int payload_run(void)
+     }
+ #endif
+ 
+-#if defined(AURA_WINDOWS) && defined(ESP_STAGE2)
++#ifdef WINDOWS_STICK_START
++    /* The firmware packed behind this image, and nothing else: no line makes it use the SSD. */
++    next_stage.entry = NULL;
++    if (!kernel) {
++        printf("Payload: no Windows firmware behind this image\n");
++        return -1;
++    }
++    u8 last_exit;
++    if (!pmu_take_win_note(&last_exit))
++        printf("Payload: the last Windows session's exit reached step 0x%x\n", last_exit);
++    size_t mu_size = kernel_payload_size;
++    enum secboot_verdict mu_verdict = SECBOOT_UNSIGNED;
++    if (secboot_check_windows_image(kernel, &mu_size, &mu_verdict))
++        return -1;
++    hv_windows_secboot_set_mu_verdict((u32)mu_verdict);
++    /* From here the PMU note says how far the start got. */
++    pmu_set_win_note(PMU_WIN_START_STORAGE);
++    hv_boot_windows_mu_standalone(kernel, mu_size);
++    return -1;
++#elif defined(AURA_WINDOWS) && defined(ESP_STAGE2)
+     if (winmu_spec) {
+         void *mu_img = NULL;
+         size_t mu_size = 0;
+diff --git a/tests/data/j804-carveout-memory-map.txt b/tests/data/j804-carveout-memory-map.txt
+new file mode 100644
+index 00000000..3f26c0e9
+--- /dev/null
++++ b/tests/data/j804-carveout-memory-map.txt
+@@ -0,0 +1,181 @@
++# /chosen/carveout-memory-map of a MacBook Pro 14-inch M6 (Mac18,1, J804, 32 GB), macOS 27.3.1, in the
++# order in which ioreg lists it: region, base, size. Used by test_windows_t8152_guest_ram.py.
++region-id-68 0x107ffd00000 0x20000
++region-id-98 0x107d98d4000 0x188000
++region-id-180 0x10149088000 0x2000000
++region-id-36 0x30bf00000 0x50000
++region-id-96 0x107ff29c000 0x40000
++region-id-439 0x320000000 0x8000000
++region-id-168 0x10081aa4000 0x37c000
++region-id-64 0x10000b08000 0x4000
++region-id-94 0x107d8970000 0x364000
++region-id-62 0x10000ae4000 0x20000
++region-id-167 0x10074004000 0x9c00000
++region-id-32 0x300500000 0xd0000
++region-id-438 0x301000000 0x40000
++region-id-437 0x300730000 0x14000
++region-id-90 0x107ffe20000 0x4000
++region-id-166 0x100822f8000 0x10000
++region-id-436 0x308700000 0x2c000
++region-id-165 0x1007dc4c000 0x440000
++region-id-441 0x31a000000 0x4000
++region-id-159 0x10080a94000 0x1000000
++region-id-435 0x308100000 0xa8000
++region-id-164 0x100822a4000 0x48000
++region-id-440 0x3082c8000 0x4000
++region-id-434 0x28a000000 0x800000
++region-id-163 0x1007dc08000 0x40000
++region-id-433 0x402000000 0x1000000
++region-id-162 0x107ff2e0000 0x800000
++region-id-289 0x282ba0000 0x3000
++region-id-432 0x331100000 0x200000
++region-id-294 0x107ffeb4000 0x100000
++region-id-161 0x10081a98000 0x8000
++region-id-155 0x100822f4000 0x4000
++region-id-288 0x282ab0000 0x2000
++region-id-19 0x101479e0000 0x16a8000
++region-id-49 0x10000c50000 0x828000
++region-id-79 0x10080090000 0xa00000
++region-id-287 0x282aa0000 0x2000
++region-id-154 0x100822f0000 0x4000
++region-id-292 0x282cb0000 0x10000
++region-id-17 0x107ffd90000 0x10000
++region-id-47 0x10042000000 0x100000
++region-id-8 0x107ffeb0000 0x4000
++region-id-77 0x1007e090000 0x1000000
++region-id-153 0x100822ec000 0x4000
++region-id-286 0x2829b0000 0x2000
++region-id-15 0x107d3100000 0x4000
++region-id-4 0x107cd520000 0x2038000
++region-id-291 0x282ca0000 0x10000
++region-id-45 0x10004000000 0x20000000
++region-id-285 0x2829a0000 0x3000
++region-id-290 0x282bb0000 0x2000
++region-id-73 0x107d1930000 0xb98000
++region-id-279 0x2826a0000 0x2000
++region-id-284 0x2828b0000 0x2000
++region-id-278 0x2825b0000 0x4000
++region-id-283 0x2828a0000 0x4000
++region-id-277 0x2825a0000 0x4000
++region-id-282 0x2827b0000 0x2000
++region-id-276 0x2824b0000 0x2000
++region-id-281 0x2827a0000 0x3000
++region-id-275 0x2824a0000 0x2000
++region-id-280 0x2826b0000 0x2000
++region-id-269 0x101449d8000 0x4000
++region-id-274 0x1000000c000 0x4000
++region-id-266 0x10140180000 0x4000
++region-id-28 0x10000848000 0x260000
++region-id-88 0x107d0178000 0xb98000
++region-id-265 0x10140184000 0x40000
++region-id-270 0x107ffb00000 0x20000
++region-id-56 0x107ffe28000 0x4000
++region-id-26 0x10000810000 0x1d9c000
++region-id-259 0x101449dc000 0x4000
++region-id-264 0x10140030000 0x50000
++region-id-24 0x10005d4c000 0x7c77b4000
++region-id-84 0x107ffc30000 0x10000
++region-id-258 0x10081f18000 0x40000
++region-id-52 0x107ffe30000 0x80000
++region-id-257 0x10000210000 0x200000
++region-id-50 0x107d24e8000 0xb98000
++region-id-80 0x107ffdf8000 0x18000
++region-id-256 0x10000610000 0x200000
++region-id-261 0x303080000 0x18000
++region-id-255 0x101401c4000 0x4000
++region-id-260 0x303000000 0x18000
++region-id-249 0x10081f0c000 0x4000
++region-id-248 0x10100000000 0x40000000
++region-id-1 0x10000000000 0x4000
++region-id-252 0x107ffdf0000 0x4000
++region-id-69 0x107ffcc0000 0x10000
++region-id-97 0x107ff268000 0x34000
++region-id-243 0x107ffb20000 0x20000
++region-id-95 0x107d88b0000 0xc0000
++region-id-63 0x10000b04000 0x4000
++region-id-31 0x310c00000 0x300000
++region-id-61 0x10000aa8000 0x3c000
++region-id-91 0x314c00000 0x140000
++region-id-235 0x107d0158000 0x20000
++region-id-229 0x107ffba0000 0x20000
++region-id-234 0x107d1910000 0x20000
++region-id-228 0x107ffbc0000 0x20000
++region-id-233 0x107d24c8000 0x20000
++region-id-227 0x107ffbe0000 0x20000
++region-id-636 0x10000c34000 0x4000
++region-id-232 0x107ffb40000 0x20000
++region-id-635 0x10000bd0000 0x4000
++region-id-231 0x107ffb60000 0x20000
++region-id-629 0x10000bac000 0x20000
++region-id-634 0x10000b6c000 0x4000
++region-id-230 0x107ffb80000 0x20000
++region-id-219 0xa80000000 0x2000000
++region-id-628 0x10000b48000 0x20000
++region-id-224 0x10000010000 0x200000
++region-id-633 0x10000c30000 0x4000
++region-id-218 0x1078d500000 0x40000000
++region-id-627 0x10000bd4000 0x3c000
++region-id-223 0x10000410000 0x200000
++region-id-18 0x107ffda0000 0x30000
++region-id-632 0x10000bcc000 0x4000
++region-id-78 0x1007f090000 0x1000000
++region-id-217 0x107ffe2c000 0x4000
++region-id-626 0x10000b70000 0x3c000
++region-id-16 0x107ffdd0000 0x20000
++region-id-631 0x10000b68000 0x4000
++region-id-76 0x107ffe10000 0x10000
++region-id-222 0x10000004000 0x8000
++region-id-349 0x1014b704000 0x100000
++region-id-48 0x10042100000 0x20000000
++region-id-2 0x107d9a5c000 0x25800000
++region-id-14 0x107d3104000 0x57ac000
++region-id-625 0x10000b0c000 0x3c000
++region-id-74 0x107d0d10000 0xc00000
++region-id-630 0x10000c10000 0x20000
++region-id-354 0x10000410000 0x82c000
++region-id-220 0x107ff25c000 0xc000
++region-id-209 0x107ffc90000 0x30000
++region-id-353 0x10005d4c000 0x1e2b4000
++region-id-348 0x1014b304000 0x400000
++region-id-46 0x10024000000 0x1e000000
++region-id-70 0x107ffcd0000 0x30000
++region-id-208 0x107ffd20000 0x30000
++region-id-622 0x107fffb4000 0x8000
++region-id-207 0x107ffd50000 0x20000
++region-id-206 0x107ffd70000 0x20000
++region-id-344 0x1014b294000 0x70000
++region-id-205 0x101409cc000 0x4000
++region-id-343 0x1014b288000 0xc000
++region-id-210 0x107ffc00000 0x30000
++region-id-204 0x101405c8000 0x4000
++region-id-203 0x101449d0000 0x8000
++region-id-29 0x30bf00000 0x50000
++region-id-89 0x107cf558000 0xc00000
++region-id-57 0x107d8cd4000 0xc00000
++region-id-25 0x10004328000 0x1a24000
++region-id-55 0x107ffe24000 0x4000
++region-id-85 0x107ffc40000 0x30000
++region-id-195 0x101409d0000 0x3c00000
++region-id-189 0x107ff2dc000 0x4000
++region-id-83 0x107ffc70000 0x20000
++region-id-194 0x101405cc000 0x400000
++region-id-327 0x10140178000 0x8000
++region-id-53 0x100025ac000 0x1d7c000
++region-id-23 0x10074000000 0x4000
++region-id-81 0x107fffc0000 0x40000
++region-id-193 0x101401c8000 0x400000
++region-id-186 0x10062600000 0x10000000
++region-id-191 0x101449e0000 0x3000000
++region-id-7 0x107fffbc000 0x4000
++region-id-185 0x10062500000 0x100000
++region-id-190 0x10140010000 0x20000
++region-id-179 0x1014b088000 0x200000
++region-id-322 0x107ffae0000 0x20000
++region-id-184 0x10062100000 0x400000
++region-id-321 0x10000838000 0x10000
++region-id-183 0x107d3080000 0x80000
++region-id-592 0x300000000 0x80000
++region-id-177 0x107ffdf4000 0x4000
++region-id-182 0x10140080000 0xf8000
++region-id-176 0x101445d0000 0x400000
++region-id-181 0x10140000000 0x10000
+diff --git a/tests/e2e/windows_ssd_lock_host.c b/tests/e2e/windows_ssd_lock_host.c
+new file mode 100644
+index 00000000..2ece61b3
+--- /dev/null
++++ b/tests/e2e/windows_ssd_lock_host.c
+@@ -0,0 +1,106 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Runs src/hv/windows/hv_ssd_lock.c on a device tree file, with a stage-2 map in which every
++ * address is open until it is unmapped.
++ *
++ * windows_ssd_lock_host <adt in> <guest adt out> [leak=<address>] [stuck] [unprepared] [skip-close]
++ * leak: that address stays mapped. stuck: hv_unmap() fails.
++ */
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "adt.h"
++
++#include "hv/windows/hv_ssd_lock.h"
++
++/* What src/utils.h makes of printf() */
++int debug_printf(const char *fmt, ...);
++int debug_printf(const char *fmt, ...)
++{
++    va_list args;
++    va_start(args, fmt);
++    int ret = vprintf(fmt, args);
++    va_end(args);
++    return ret;
++}
++
++void *adt;
++static u32 adt_size;
++u32 adt_get_size(void)
++{
++    return adt_size;
++}
++
++static struct {
++    u64 from, size;
++} closed[64];
++static unsigned n_closed, walks;
++static u64 leak = ~0UL;
++static bool stuck;
++
++int hv_unmap(u64 from, u64 size);
++u64 hv_pt_walk(u64 addr);
++
++int hv_unmap(u64 from, u64 size)
++{
++    if (stuck || (from & 0x3fff) || (size & 0x3fff) || n_closed == 64)
++        return -1;
++    closed[n_closed].from = from;
++    closed[n_closed++].size = size;
++    return 0;
++}
++
++u64 hv_pt_walk(u64 addr)
++{
++    walks++;
++    if (addr == leak)
++        return addr | 1;
++    for (unsigned i = 0; i < n_closed; i++)
++        if (addr >= closed[i].from && addr - closed[i].from < closed[i].size)
++            return 0;
++    return addr | 1;
++}
++
++int main(int argc, char **argv)
++{
++    bool unprepared = false, skip_close = false;
++    for (int i = 3; i < argc; i++) {
++        if (!strncmp(argv[i], "leak=", 5))
++            leak = strtoul(argv[i] + 5, NULL, 0);
++        stuck |= !strcmp(argv[i], "stuck");
++        unprepared |= !strcmp(argv[i], "unprepared");
++        skip_close |= !strcmp(argv[i], "skip-close");
++    }
++
++    FILE *f = fopen(argv[1], "rb");
++    fseek(f, 0, SEEK_END);
++    adt_size = ftell(f);
++    rewind(f);
++    /* Exactly the file's size: one byte read or written past the end is an ASan report. */
++    adt = aligned_alloc(16, (adt_size + 15) & ~15u);
++    u8 *guest = malloc(adt_size);
++    if (fread(adt, 1, adt_size, f) != adt_size)
++        return 2;
++    fclose(f);
++    memcpy(guest, adt, adt_size);
++
++    size_t size = adt_size;
++    struct hv_ssd_lock lock = {0};
++    int prepare = unprepared ? 0 : hv_ssd_lock_prepare(guest, &size, &lock);
++    int close = prepare || skip_close ? prepare : hv_ssd_lock_close(&lock);
++    int verify = prepare || close ? -1 : hv_ssd_lock_verify(&lock);
++
++    f = fopen(argv[2], "wb");
++    fwrite(guest, 1, size, f);
++    fclose(f);
++    fprintf(stderr, "{\"prepare\": %d, \"close\": %d, \"verify\": %d, \"walks\": %u, \"closed\": [",
++            prepare, close, verify, walks);
++    for (unsigned i = 0; i < n_closed; i++)
++        fprintf(stderr, "%s[%lu, %lu]", i ? ", " : "", closed[i].from, closed[i].size);
++    fprintf(stderr, "]}\n");
++    free(guest);
++    free(adt);
++    return 0;
++}
+diff --git a/tests/python/test_windows_ssd_lock.py b/tests/python/test_windows_ssd_lock.py
+new file mode 100644
+index 00000000..8dca7546
+--- /dev/null
++++ b/tests/python/test_windows_ssd_lock.py
+@@ -0,0 +1,267 @@
++# SPDX-License-Identifier: GPL-2.0-only
++"""The SSD lock of a Windows launch: the internal SSD is neither listed nor reachable.
++
++Runs the real HV.init / load_raw / start of proxyclient/aura/hv against the synthetic T8152
++ADT of test_windows_t8152_launch.py, with an SSD (ans, sart-ans) added.  The proxy model keeps
++the stage-2 map it is given, so a test can ask what the guest can reach.
++"""
++
++import hashlib
++import json
++import sys
++from pathlib import Path
++
++import pytest
++
++REPO = Path(__file__).resolve().parents[2]
++sys.path[:0] = [str(REPO / "proxyclient"), str(REPO / "tests/python")]
++
++from construct import Container  # noqa: E402
++import test_windows_t8152_launch as launch  # noqa: E402
++from aura import windows  # noqa: E402
++from aura.adt import load_adt  # noqa: E402
++
++PAGE = 0x4000
++# Same shape as a T8152: two of the seven windows are shared with other devices (one of them
++# holds the mailbox of the SSD's coprocessor), one is not aligned to a page.  Made-up addresses.
++CONTROLLER = (0x221600000, 0x74000)
++EXTRA = (0x221050000, 0x4000)
++SHARED_MAILBOX = (0x216000000, 0x1c000)
++NVME = (0x225cc0000, 0x60000)
++SHARED_ERRORS = (0x223000000, 0x1000000)
++UNALIGNED = (0x225d47c00, 0x4000)
++FILTER = (0x225c50000, 0xc000)
++ALL = (CONTROLLER, EXTRA, SHARED_MAILBOX, NVME, SHARED_ERRORS, UNALIGNED, FILTER)
++
++
++def pages(window):
++    base, size = window
++    return base & ~(PAGE - 1), (base + size + PAGE - 1) & ~(PAGE - 1)
++
++
++NEIGHBOURS = tuple(address for window in ALL for address in (pages(window)[0] - 4, pages(window)[1]))
++
++
++def regs(*windows_):
++    return [Container(addr=base - launch.ARM_IO_RANGE[0], size=size) for base, size in windows_]
++
++
++def with_ssd(original, *, ans=True, sart=True, mailbox=True, surprise=None):
++    def fixture():
++        blob, args = original()
++        root = load_adt(blob)
++        arm = root["/arm-io"]
++        if ans:
++            node = arm.create_node("ans")
++            node.compatible = ["iop,ascwrap-v8"]
++            node.reg = regs(CONTROLLER, EXTRA, SHARED_MAILBOX if mailbox else (launch.ARM_IO_RANGE[0], 0),
++                            NVME, SHARED_ERRORS, UNALIGNED) + [Container(addr=0, size=0)]
++            node.create_node("iop-ans-nub")
++        if sart:
++            arm.create_node("sart-ans").reg = regs(FILTER)
++        arm.create_node("pmgr-child").reg = regs((SHARED_MAILBOX[0], 0x1fc000))
++        arm.create_node("error-handler").reg = regs((SHARED_ERRORS[0], 0x8000))
++        if surprise:
++            arm.create_node("surprise").reg = regs(surprise)
++        aliases = root.create_node("aliases")
++        aliases.ssd = "/arm-io/ans"
++        aliases.serial = "/arm-io/uart0"
++        return root.build(), args
++    return fixture
++
++
++class Stage2:
++    """What the guest can reach, from the hv_map() calls: the last call for an address wins."""
++
++    def __init__(self):
++        self.calls = []
++
++    def add(self, ipa, to, size, incr):
++        self.calls.append((ipa, to, size, incr))
++
++    def walk(self, address):
++        for ipa, to, size, incr in reversed(self.calls):
++            if ipa <= address < ipa + size:
++                return to + (address - ipa if incr else 0) if to else 0
++        return 0
++
++
++def boot(monkeypatch, storage=None, leak=None, **ssd):
++    """Launch once.  `storage` is hv.windows_internal_storage; None leaves the library default."""
++    monkeypatch.setattr(launch, "fixture", with_ssd(launch.fixture, **ssd))
++    stage2 = Stage2()
++    real = launch.HV
++
++    def build(iface, proxy, utils, windows):
++        original = proxy.hv_map
++
++        def hv_map(ipa, to, size, incr):
++            stage2.add(ipa, to, size, incr)
++            return original(ipa, to, size, incr)
++
++        def hv_pt_walk(address):
++            stage2.read_back_after = len(stage2.calls)
++            return 0x1 if address == leak else stage2.walk(address)
++
++        proxy.hv_map, proxy.hv_pt_walk = hv_map, hv_pt_walk
++        hv = real(iface, proxy, utils, windows=windows)
++        if storage is not None:
++            hv.windows_internal_storage = storage
++        return hv
++
++    monkeypatch.setattr(launch, "HV", build)
++    result = launch.run()
++    result.stage2 = stage2
++    result.guest = load_adt(result.writes[result.hv.adt_base])
++    return result
++
++
++def reachable(result, address):
++    return result.stage2.walk(address) != 0
++
++
++def test_without_the_lock_the_guest_reaches_the_ssd(monkeypatch):
++    """The reason for the lock, and proof that this model can see a reachable SSD."""
++    r = boot(monkeypatch, "guest")
++    assert "/arm-io/ans" in r.guest and "/arm-io/sart-ans" in r.guest
++    assert all(reachable(r, base) for base, _ in ALL)
++
++
++def test_the_guest_list_has_no_ssd(monkeypatch):
++    r = boot(monkeypatch, "blocked")
++    assert "/arm-io/ans" not in r.guest and "/arm-io/sart-ans" not in r.guest
++    aliases = r.guest["/aliases"]._properties
++    assert "ssd" not in aliases and "serial" in aliases
++    assert "/arm-io/uart0" in r.guest and "/arm-io/pmgr-child" in r.guest
++
++
++def test_no_page_with_an_ssd_register_is_reachable(monkeypatch):
++    """Whole pages: next to a page that is mapped in part, the resident emulates an access that
++    starts in the open part to its end, also where that runs into the closed part."""
++    r = boot(monkeypatch, "blocked")
++    for window in ALL:
++        start, stop = pages(window)
++        for address in range(start, stop, PAGE):
++            for offset in (0, 0x300, 0x1ffc, 0x3bfc, 0x3c00, 0x3ffc):
++                assert not reachable(r, address + offset), hex(address + offset)
++
++
++def test_everything_around_the_ssd_still_works(monkeypatch):
++    r = boot(monkeypatch, "blocked")
++    for address in NEIGHBOURS:
++        assert reachable(r, address), hex(address)
++    assert r.result == 2
++
++
++def test_the_map_is_read_back_after_the_last_change(monkeypatch):
++    r = boot(monkeypatch, "blocked")
++    assert r.stage2.read_back_after == len(r.stage2.calls) > 0
++
++
++def test_the_launch_says_what_it_locked(monkeypatch):
++    r = boot(monkeypatch, "blocked")
++    receipt = r.hv.windows_internal_storage_receipt
++    assert receipt["policy"] == "blocked"
++    assert receipt["removed"] == ["/arm-io/ans", "/arm-io/sart-ans", "/aliases/ssd"]
++    assert sorted(receipt["blocked"]) == sorted(
++        [hex(start), hex(stop - start)] for start, stop in map(pages, ALL))
++    assert receipt["also_closed_for"] == ["error-handler", "pmgr-child"]
++    assert receipt["verified"] is True
++
++
++@pytest.mark.parametrize("leak", [NVME[0], NVME[0] + PAGE, UNALIGNED[0], UNALIGNED[0] + UNALIGNED[1] - 4,
++                                  FILTER[0] + FILTER[1] - 4])
++def test_windows_does_not_start_if_the_mac_still_reaches_the_ssd(monkeypatch, leak):
++    started = []
++    monkeypatch.setattr(launch.HV, "_windows_hv_start", lambda self: started.append(1))
++    with pytest.raises(RuntimeError, match="SSD is still reachable") as info:
++        boot(monkeypatch, "blocked", leak=leak)
++    assert not isinstance(info.value, windows.WindowsLaunchRefused)  # hv_init() already ran
++    assert started == []
++
++
++@pytest.mark.parametrize("ssd", [{"ans": False}, {"sart": False}, {"mailbox": False}])
++def test_an_ssd_that_cannot_be_found_stops_the_launch(monkeypatch, ssd):
++    with pytest.raises(ValueError, match="cannot lock the internal SSD"):
++        boot(monkeypatch, "blocked", **ssd)
++
++
++@pytest.mark.parametrize("surprise", [(NVME[0], 0x1000), (SHARED_ERRORS[0] + 0x10000, 4),
++                                      (UNALIGNED[0] - 0x100, 4)])
++def test_the_launch_stops_if_the_lock_would_close_an_unknown_device(monkeypatch, surprise):
++    with pytest.raises(ValueError, match="cannot lock the internal SSD.*surprise"):
++        boot(monkeypatch, "blocked", surprise=surprise)
++
++
++def test_an_unknown_policy_is_refused(monkeypatch):
++    with pytest.raises(ValueError, match="internal storage"):
++        boot(monkeypatch, "maybe")
++
++
++class Parts(Exception):
++    pass
++
++
++@pytest.mark.parametrize("storage", ["blocked", "guest"])
++def test_the_launcher_hands_the_profile_to_both_hypervisor_objects(monkeypatch, tmp_path, storage):
++    """The path that boot_windows.py takes: HardwareSession.prepare, load and start."""
++    from aura import proxyutils
++
++    monkeypatch.setattr(launch, "fixture", with_ssd(launch.fixture))
++
++    def grab(iface, proxy, utils, windows):
++        raise Parts(iface, proxy, utils)
++
++    with monkeypatch.context() as patch, pytest.raises(Parts) as parts:
++        patch.setattr(launch, "HV", grab)
++        launch.run()
++    iface, proxy, utils = parts.value.args
++    stage2 = Stage2()
++    proxy.hv_map = lambda *a: (stage2.add(*a), 0)[1]
++    proxy.hv_pt_walk = stage2.walk
++    iface.tty_log = (tmp_path / "console.log").open("w")
++    monkeypatch.setattr(proxyutils, "ProxyUtils", lambda *a, **k: utils)
++    monkeypatch.setattr(proxyutils, "bootstrap_port", lambda *a: None)
++    monkeypatch.setattr(windows, "prepare_windows_secboot", lambda *a: None)
++    session = windows.HardwareSession.__new__(windows.HardwareSession)
++    session.iface, session.proxy = iface, proxy
++    session.hv = session.serial_capture = session.xfer_receipt = None
++    session._identity_bootargs, session._identity_adt_blob = utils.ba, utils.get_adt()
++    plan = windows.plan_profile(profile(tmp_path, internal_storage=storage))
++
++    session.prepare(plan)
++    record = session.load(plan)
++    assert record["internal_storage"]["policy"] == storage
++    assert session.start() == 2
++    assert (stage2.walk(NVME[0]) == 0) == (storage == "blocked")
++
++    session.hv.windows_internal_storage = "guest" if storage == "blocked" else "blocked"
++    with pytest.raises(ValueError, match="internal storage"):
++        session.start()
++
++
++def profile(tmp_path, **fields):
++    fd = tmp_path / "mu.fd"
++    fd.write_bytes(bytes(range(256)) * 64)
++    value = {"schema": "aura.windows.boot.v1", "name": "ssd-lock",
++             "target": {"chip_id": "0x8152", "model": "Mac18,1"},
++             "mu": {"path": fd.name, "sha256": hashlib.sha256(fd.read_bytes()).hexdigest(),
++                    "entry_offset": "0x0"},
++             "framebuffer": "bgra-shadow", **fields}
++    path = tmp_path / "profile.json"
++    path.write_text(json.dumps(value))
++    return path
++
++
++def test_a_profile_that_says_nothing_locks_the_ssd(tmp_path):
++    assert windows.plan_profile(profile(tmp_path)).internal_storage == "blocked"
++    assert windows.plan_profile(
++        profile(tmp_path, internal_storage="blocked")).internal_storage == "blocked"
++    assert windows.plan_profile(
++        profile(tmp_path, internal_storage="guest")).internal_storage == "guest"
++
++
++@pytest.mark.parametrize("value", ["open", "", None, True, 1])
++def test_a_profile_cannot_ask_for_anything_else(tmp_path, value):
++    with pytest.raises(ValueError, match="internal_storage must be"):
++        windows.plan_profile(profile(tmp_path, internal_storage=value))
+diff --git a/tests/python/test_windows_ssd_lock_native.py b/tests/python/test_windows_ssd_lock_native.py
+new file mode 100644
+index 00000000..3d93ebf1
+--- /dev/null
++++ b/tests/python/test_windows_ssd_lock_native.py
+@@ -0,0 +1,202 @@
++# SPDX-License-Identifier: GPL-2.0-only
++"""The SSD lock of a start without a host (src/hv/windows/hv_ssd_lock.c).
++
++The C lock does for a stand-alone start what HV._lock_windows_internal_storage() does for a launch
++over USB, so the launcher's lock is the model: the same device tree goes through both, and the
++guest's device tree and the closed pages have to come out the same. The device tree is the
++synthetic one of test_windows_ssd_lock.py; the reader under the C code is aura's own.
++"""
++
++import json
++from pathlib import Path
++import shutil
++import struct
++import subprocess
++import sys
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path[:0] = [str(ROOT / "proxyclient"), str(ROOT / "tests/python")]
++
++from adt_host import adt_library  # noqa: E402
++from host_compiler import host_cc  # noqa: E402
++import test_windows_ssd_lock as ssd  # noqa: E402
++import test_windows_t8152_launch as launch  # noqa: E402
++from aura.adt import load_adt  # noqa: E402
++
++PAGE = 0x4000
++
++
++@pytest.fixture(scope="module")
++def host(tmp_path_factory):
++    tmp = tmp_path_factory.mktemp("ssd_lock")
++    binary = tmp / "ssd-lock-host"
++    # src/utils.h includes "../build/build_cfg.h": a copy of the headers beside an empty one.
++    src = tmp / "src"
++    shutil.copytree(ROOT / "src", src, ignore=lambda folder, names: [
++        n for n in names if not n.endswith(".h") and not Path(folder, n).is_dir()])
++    (tmp / "build").mkdir()
++    (tmp / "build/build_cfg.h").write_text("")
++    subprocess.run([*host_cc(), "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-format",
++                    "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
++                    "-I", str(src), "-idirafter", str(ROOT / "sysinc"),
++                    str(ROOT / "tests/e2e/windows_ssd_lock_host.c"),
++                    str(ROOT / "src/hv/windows/hv_ssd_lock.c"), str(adt_library(tmp)),
++                    "-o", str(binary)], check=True)
++    return binary
++
++
++class Model:
++    """The launcher's lock, on a device tree of its own."""
++
++    HV = launch.HV
++    SSD_LOCK_NEIGHBOURS = HV.SSD_LOCK_NEIGHBOURS
++    _drop_windows_adt_references = HV._drop_windows_adt_references
++    lock = HV._lock_windows_internal_storage
++    windows_internal_storage = "blocked"
++
++    def __init__(self, blob):
++        self.adt = load_adt(blob)
++        self.lock()
++
++
++def blob_of(edit=None, **kw):
++    blob = ssd.with_ssd(launch.fixture, **kw)()[0]
++    if edit:
++        root = load_adt(blob)
++        edit(root)
++        blob = root.build()
++    # The launch fixture leaves out the '#' of these two; a Mac's tree and aura's reader have it.
++    for name in (b"address-cells", b"size-cells"):
++        blob = blob.replace(name.ljust(32, b"\0"), (b"#" + name).ljust(32, b"\0"))
++    return blob
++
++
++def run(host, tmp_path, blob, *options):
++    source, guest = tmp_path / "in.adt", tmp_path / "guest.adt"
++    source.write_bytes(blob)
++    proc = subprocess.run([str(host), str(source), str(guest), *options], capture_output=True,
++                          text=True, timeout=60, env={"ASAN_OPTIONS": "detect_leaks=0"})
++    assert proc.returncode == 0, proc.stdout + proc.stderr
++    result = json.loads(proc.stderr.splitlines()[-1])
++    return result | {"guest": guest.read_bytes(), "log": proc.stdout}
++
++
++def page_list(windows):
++    return sorted({p for base, size in windows for p in range(base, base + size, PAGE)})
++
++
++def console_and_aliases(root):
++    aliases = root["/aliases"]
++    aliases.disk = "ssd"
++    aliases.boot = "IODeviceTree:/arm-io/ans/iop-ans-nub:1"
++    aliases.filter = "/device-tree/arm-io/sart-ans"
++    aliases.answer = "/arm-io/answer"
++    chosen = root["/chosen"]
++    chosen._properties["stdout-path"] = "/arm-io/ans:115200"
++    chosen._properties["stdin-path"] = "/arm-io/uart0"
++
++
++@pytest.mark.parametrize("edit", (None, console_and_aliases))
++def test_it_does_what_the_launchers_lock_does(host, tmp_path, edit):
++    blob = blob_of(edit)
++    model = Model(blob)
++    r = run(host, tmp_path, blob)
++    assert (r["prepare"], r["close"], r["verify"]) == (0, 0, 0), r["log"]
++    assert r["guest"] == model.adt.build()
++    assert page_list(r["closed"]) == page_list(model._windows_ssd_blocked)
++    guest = load_adt(r["guest"])
++    assert "/arm-io/ans" not in guest and "/arm-io/sart-ans" not in guest
++    assert "/arm-io/uart0" in guest and "serial" in guest["/aliases"]._properties
++    if edit:
++        assert set(guest["/aliases"]._properties) == {"name", "serial", "answer"}
++        assert "stdout-path" not in guest["/chosen"]._properties
++        assert "stdin-path" in guest["/chosen"]._properties
++
++
++def test_every_page_with_an_ssd_register_is_closed_and_read_back(host, tmp_path):
++    r = run(host, tmp_path, blob_of())
++    wanted = {p for window in ssd.ALL for p in range(*ssd.pages(window), PAGE)}
++    assert set(page_list(r["closed"])) == wanted
++    assert r["walks"] >= 2 * len(wanted)
++    assert f"{len(wanted)} pages" in r["log"]
++
++
++@pytest.mark.parametrize("window", ssd.ALL)
++@pytest.mark.parametrize("where", ("first", "last", "page end"))
++def test_one_open_word_stops_the_start(host, tmp_path, window, where):
++    base, size = window
++    leak = {"first": base, "last": base + size - 4, "page end": ssd.pages(window)[1] - 4}[where]
++    r = run(host, tmp_path, blob_of(), f"leak={leak:#x}")
++    assert (r["prepare"], r["close"]) == (0, 0) and r["verify"] < 0
++    assert f"{leak:#x}" in r["log"].lower()
++
++
++def test_a_map_that_was_never_closed_stops_the_start(host, tmp_path):
++    assert run(host, tmp_path, blob_of(), "skip-close")["verify"] < 0
++
++
++def test_a_failed_unmap_stops_the_start(host, tmp_path):
++    assert run(host, tmp_path, blob_of(), "stuck")["close"] < 0
++
++
++def test_a_lock_that_covers_nothing_stops_the_start(host, tmp_path):
++    assert run(host, tmp_path, blob_of(), "unprepared")["close"] < 0
++    assert run(host, tmp_path, blob_of(), "unprepared", "skip-close")["verify"] < 0
++
++
++def secure_bar(root):
++    root["/arm-io/ans"]._properties["nvme-secure-bar"] = b""
++
++
++def empty_filter(root):
++    root["/arm-io/sart-ans"].reg = ssd.regs((launch.ARM_IO_RANGE[0], 0))
++
++
++@pytest.mark.parametrize("change", (
++    dict(ans=False), dict(sart=False), dict(mailbox=False),
++    dict(surprise=(ssd.NVME[0] + 0x1000, 0x10)),
++    dict(surprise=(ssd.UNALIGNED[0] - 0x400, 0x100)),  # only in the same page
++    dict(edit=secure_bar), dict(edit=empty_filter),
++))
++def test_an_ssd_it_does_not_fully_know_stops_the_start(host, tmp_path, change):
++    blob = blob_of(**change)
++    with pytest.raises(ValueError):
++        Model(blob)
++    r = run(host, tmp_path, blob)
++    assert r["prepare"] < 0 and not r["closed"]
++
++
++def last_size_field(blob):
++    """Where the size of the list's last property is: its value ends the list."""
++    at = 0
++
++    def node(offset):
++        nonlocal at
++        properties, children = struct.unpack_from("<II", blob, offset)
++        offset += 8
++        for _ in range(properties):
++            at = offset + 32
++            offset += 36 + (struct.unpack_from("<I", blob, at)[0] + 3 & ~3)
++        for _ in range(children):
++            offset = node(offset)
++        return offset
++
++    assert node(0) == len(blob)
++    return at
++
++
++def test_a_damaged_guest_list_is_refused_in_bounds(host, tmp_path):
++    """The counts and sizes of the list steer the walk; ASan sees any step past its end."""
++    blob = blob_of()
++    aliases = blob.index(b"aliases\0")
++    for at in (0, 4, aliases - 44, aliases - 40, aliases - 4):
++        for value in (0xffffffff, 0x7fffffff, 0xffff):
++            bad = bytearray(blob)
++            struct.pack_into("<I", bad, at, value)
++            assert run(host, tmp_path, bytes(bad))["prepare"] < 0, (at, value)
++    # One word too long, where nothing follows that would fail in its place.
++    bad, at = bytearray(blob), last_size_field(blob)
++    struct.pack_into("<I", bad, at, (struct.unpack_from("<I", blob, at)[0] + 3 & ~3) + 4)
++    assert run(host, tmp_path, bytes(bad))["prepare"] < 0
+diff --git a/tests/python/test_windows_stick_start.py b/tests/python/test_windows_stick_start.py
+new file mode 100644
+index 00000000..96306385
+--- /dev/null
++++ b/tests/python/test_windows_stick_start.py
+@@ -0,0 +1,483 @@
++# SPDX-License-Identifier: GPL-2.0-only
++"""WINDOWS_STICK_START=1: Windows from a USB stick, by a T8152 start file alone.
++
++The Mac starts one file. It carries the Mu firmware, gives the guest no way to the internal SSD
++and does not use the SSD itself, wakes the USB-C ports so that a stick gets power, and starts the
++firmware, which reads the stick. No host, no EFI partition.
++
++  F  the flags that configure the guest: T8152 needs guest compatibility, as in the launcher's
++     t8152-pmu-undef profile
++  N  src/nvme.c in this build does not touch the SSD's hardware, whoever calls it
++  P  payload_run() starts the firmware that is packed behind the image, whole and unchanged
++  U  the port controllers of the ports that are hosts, and only those, go to S0
++  W  the order of the steps in hv_boot_windows_mu_standalone()
++
++The lock's own tests are in test_windows_ssd_lock_native.py.
++"""
++
++import gzip
++from pathlib import Path
++import random
++import re
++import shutil
++import struct
++import subprocess
++import sys
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT / "tests/python"))
++
++from host_compiler import host_cc  # noqa: E402
++import test_bringup_t8152_adt_keyed as ports  # noqa: E402
++import test_nvme_t8152_handover as ans  # noqa: E402
++import test_payload_bounds as payload  # noqa: E402
++
++OPTION = "WINDOWS_STICK_START"
++SANITIZE = ["-std=gnu11", "-O1", "-g", "-fsanitize=address,undefined",
++            "-fno-sanitize-recover=undefined"]
++HV = ROOT / "src/hv/windows/hv.c"
++
++
++def cc(*args):
++    subprocess.run([*host_cc(), *SANITIZE, *map(str, args)], check=True)
++
++
++def output(binary, *args):
++    run = subprocess.run([str(binary), *map(str, args)], capture_output=True, text=True, timeout=120,
++                         env={"ASAN_OPTIONS": "detect_leaks=0"})
++    assert run.returncode == 0, run.stdout + run.stderr
++    return run.stdout
++
++
++def function(source, signature):
++    start = source.index(signature)
++    return source[start:source.index("\n}\n", start) + 3]
++
++
++# F ------------------------------------------------------------------------------------------------
++
++FLAGS = r'''
++#include <stdbool.h>
++#include <stdio.h>
++typedef unsigned int u32;
++typedef unsigned long u64;
++#define BIT(x) (1UL << (x))
++%s
++struct hv_soc_caps { bool absent_pmuv3, standalone_cpufreq_init; };
++struct { struct { u64 depth; } video; } cur_boot_args;
++static u64 standalone_flags(const struct hv_soc_caps *caps)
++{
++%s
++    return flags;
++}
++int main(void)
++{
++    for (int i = 0; i < 8; i++) {
++        struct hv_soc_caps caps = {i & 1, i & 2};
++        cur_boot_args.video.depth = 0x10000 | (i & 4 ? 30 : 32);
++        printf("%%d %%lu\n", i, standalone_flags(&caps));
++    }
++}
++'''
++
++
++@pytest.mark.parametrize("option", (True, False))
++def test_f_the_guest_gets_compatibility_where_the_chip_needs_it(tmp_path, option):
++    defines = "".join(re.findall(r"#define +HV_WINDOWS_(?:TSO|FB_SHADOW|CPUFREQ|GUEST_COMPAT) .*\n",
++                                 (ROOT / "src/hv/windows/hv.h").read_text()))
++    assert defines.count("#define") == 4
++    bit = {name: int(n) for name, n in re.findall(r"HV_WINDOWS_(\w+) +BIT\((\d+)\)", defines)}
++    code = tmp_path / "flags.c"
++    start = function(HV.read_text(), "int hv_boot_windows_mu_standalone(")
++    block = start[start.index("    u64 flags = "):start.index("    if (hv_windows_configure(flags)")]
++    code.write_text(FLAGS % (defines, block))
++    cc(code, "-o", tmp_path / "flags", *(["-D" + OPTION] if option else []))
++    for line in output(tmp_path / "flags").splitlines():
++        i, flags = map(int, line.split())
++        wanted = 1 << bit["TSO"]
++        wanted |= (option and i & 1) << bit["GUEST_COMPAT"]
++        wanted |= bool(i & 2) << bit["CPUFREQ"] | bool(i & 4) << bit["FB_SHADOW"]
++        assert flags == wanted, i
++
++
++# N ------------------------------------------------------------------------------------------------
++
++COUNTED = ("read32", "write32", "asc_init", "sart_init", "pcie_ans_power_on", "pcie_ans_power_off",
++           "adt_get_reg", "asc_cpu_status")
++NVME_MAIN = r'''
++#include "ans.h"
++#undef printf
++static unsigned touched;
++#define COUNT(ret, name, params, args) \
++    ret name params; ret counted_##name params; \
++    ret counted_##name params { touched++; return name args; }
++COUNT(u32, read32, (u64 a), (a))
++COUNT(void, write32, (u64 a, u32 v), (a, v))
++COUNT(asc_dev_t *, asc_init, (const char *p), (p))
++COUNT(sart_dev_t *, sart_init, (const char *p), (p))
++COUNT(int, pcie_ans_power_on, (void), ())
++COUNT(int, pcie_ans_power_off, (void), ())
++COUNT(int, adt_get_reg, (const void *a, int *p, const char *n, int i, u64 *b, u64 *s),
++      (a, p, n, i, b, s))
++u32 counted_asc_cpu_status(asc_dev_t *asc) { (void)asc; touched++; return 0; }
++bool asc_can_send(asc_dev_t *asc) { (void)asc; return true; }
++bool nvme_init(void), nvme_shutdown(void), nvme_guest_controller_shutdown(void);
++bool nvme_read_blocks(u32, u64, void *, u32), nvme_write(u32, u64, const void *);
++bool nvme_shutdown_for_reset(bool), nvme_flush(u32);
++int nvme_prepare_wake_handoff(void);
++int nvme_sart_entries(struct sart_entry *, int, bool *);
++void nvme_ensure_shutdown(void);
++int main(void)
++{
++    static u8 block[0x4000] __attribute__((aligned(0x4000)));
++    ans_reset();
++#define STEP(call) do { touched = 0; int r = call; printf("%s = %d, touched %d\n", #call, r, !!touched); } while (0)
++    STEP(nvme_prepare_wake_handoff());
++    STEP(nvme_guest_controller_shutdown());
++    STEP(nvme_init());
++    STEP(nvme_read_blocks(1, 8, block, 1));
++    STEP(nvme_write(1, 8, block));
++    STEP(nvme_flush(1));
++    STEP(nvme_shutdown_for_reset(true));
++    STEP(nvme_shutdown());
++#ifdef WINDOWS_STICK_START /* the model has not all that these use */
++    struct sart_entry entries[16];
++    bool off = true;
++    STEP(nvme_sart_entries(entries, 16, &off));
++    assert(!off);
++    STEP((nvme_ensure_shutdown(), 0));
++#endif
++}
++'''
++
++
++def nvme(tmp, option):
++    # The SSD's model, in a copy: its two stub files both have a write32(), and it is older than
++    # src/rtkit.c's asc_can_send().
++    host = tmp / ans.HOST.name
++    for folder in (ans.HOST, ans.HOST.parent / "rtkit_boot_host"):
++        shutil.copytree(folder, tmp / folder.name)
++    stubs = tmp / "rtkit_boot_host/stubs.h"
++    stubs.write_text(re.sub(r"#define write32\(.*\n", "", stubs.read_text()).replace(
++        "\n#endif", "\nbool asc_can_send(asc_dev_t *asc);\n\n#endif"))
++    src = tmp / "src"
++    src.mkdir()
++    (tmp / "build").mkdir()
++    (tmp / "build/build_cfg.h").write_text(
++        "#define CHAINLOADING\n#define ESP_STAGE2\n#define AURA_WINDOWS\n" +
++        (f"#define {OPTION}\n" if option else ""))
++    (tmp / "config.h").write_text("")
++    for name in ans.HEADERS:
++        (src / name).write_text('#include "stubs.h"\n')
++    for name in ("nvme.c", "nvme.h", "rtkit.c", "rtkit.h"):
++        (src / name).write_text((ROOT / "src" / name).read_text())
++    (tmp / "main.c").write_text(NVME_MAIN)
++    include = ["-w", *(["-D" + OPTION] if option else []), "-iquote", host, "-iquote", src]
++    cc(*include, *(f"-D{n}=counted_{n}" for n in COUNTED), "-c", src / "nvme.c", "-o",
++       tmp / "nvme.o")
++    cc(*include, src / "rtkit.c", host / "ans.c", tmp / "main.c", tmp / "nvme.o", "-o",
++       tmp / "nvme")
++    return dict(re.findall(r"^\(?(nvme_\w+)\(.*\) = (.*)$", output(tmp / "nvme"), re.M))
++
++
++def test_n_without_the_option_the_counter_sees_the_ssd_being_used(tmp_path):
++    steps = nvme(tmp_path, False)
++    assert steps["nvme_init"] == "1, touched 1"
++    assert steps["nvme_read_blocks"] == "1, touched 1"
++    assert steps["nvme_prepare_wake_handoff"].endswith("touched 1")
++    assert steps["nvme_guest_controller_shutdown"].endswith("touched 1")
++
++
++def test_n_this_build_never_touches_the_ssd(tmp_path):
++    assert nvme(tmp_path, True) == {
++        "nvme_prepare_wake_handoff": "0, touched 0",       # nothing prepared, no failure
++        "nvme_guest_controller_shutdown": "1, touched 0",  # no guest write is waiting for one
++        "nvme_init": "0, touched 0",
++        "nvme_read_blocks": "0, touched 0",
++        "nvme_write": "0, touched 0",
++        "nvme_flush": "0, touched 0",
++        "nvme_shutdown_for_reset": "1, touched 0",
++        "nvme_shutdown": "1, touched 0",
++        "nvme_sart_entries": "0, touched 0",
++        "nvme_ensure_shutdown": "0, touched 0",
++    }
++
++
++# P ------------------------------------------------------------------------------------------------
++
++WINDOWS_STUBS = {
++    "bringup_t8152.h": "#pragma once\nvoid t8152_usb_reset_early(const void *fdt);\n"
++                       "void t8152_usb_reset_early_wait(void);\n",
++    "hv/windows/hv.h": '''
++#pragma once
++#include "types.h"
++int hv_boot_windows_mu_standalone(void *mu_image, size_t mu_size);
++void hv_windows_set_hib(bool on);
++''',
++    "hv/windows/hv_secboot.h": '''
++#pragma once
++#include "types.h"
++#define AURA_AUTHVARS_MAGIC 1
++#define AURA_AUTHVARS_VERSION 1
++#define AURA_AUTHVARS_STORE_SIZE 64
++struct aura_authvars_header { u32 magic, version; u64 generation; u32 store_size, payload_crc32, header_crc32; };
++void hv_windows_secboot_set_mu_verdict(u32 verdict);
++void hv_windows_secboot_set_nvstore(const u8 *store, u32 size, u32 generation);
++''',
++    "hv/windows/hv_sep_j804.h": "#pragma once\n",
++}
++
++PAYLOAD_UNIT = r'''
++#include <assert.h>
++#include <ctype.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#define section(name) unused /* an ELF section's name */
++#include "payload.c"
++'''
++
++PAYLOAD_MAIN = r'''
++#include <assert.h>
++#include <stdlib.h>
++#include <string.h>
++unsigned char *start_file;
++#include "payload.h"
++#include "kboot.h"
++#include "secboot.h"
++#include "chainload.h"
++#include "libfdt/libfdt.h"
++#include "minilzlib/minlzma.h"
++#include "tinf/tinf.h"
++
++void *adt = (void *)1;
++u8 _base[64];
++int chip_id = 0x8152, boot_cpu_idx;
++bool nvme_keep_running_for_linux;
++struct next_stage_s next_stage;
++static bool refuse;
++static u8 *heap;
++static size_t heap_off;
++
++const char *adt_getprop(void *a, int node, const char *name, u32 *len)
++{ (void)a; (void)node; (void)len; return strcmp(name, "target-type") ? NULL : "J804"; }
++void *heapblock_alloc_aligned(size_t size, size_t align)
++{
++    size_t pos = (heap_off + align - 1) & ~(align - 1);
++    assert(pos + size <= 256u << 20);
++    heap_off = pos + size;
++    return heap + pos;
++}
++int secboot_check_payloads(u8 *p, u8 **next) { *next = p; return 0; }
++u8 *secboot_payload_next(u8 *p) { return p; }
++enum secboot_verdict secboot_payload_verdict(const void *s, size_t l) { (void)s; (void)l; return SECBOOT_MEASURED; }
++void cpufreq_payload_boost(bool on) { (void)on; }
++int pmu_take_win_note(u8 *step) { *step = 0x42; return 0; }
++int pmu_set_win_note(u8 step) { printf("note %d\n", step); return 0; }
++int secboot_check_windows_image(void *image, size_t *size, enum secboot_verdict *verdict)
++{ (void)image; printf("checked %zu\n", *size); *verdict = SECBOOT_MEASURED; return refuse ? -1 : 0; }
++void hv_windows_secboot_set_mu_verdict(u32 verdict) { printf("verdict %u\n", verdict); }
++int hv_boot_windows_mu_standalone(void *image, size_t size)
++{
++    printf("start %zu aligned %d\n", size, !((uintptr_t)image & ((2 << 20) - 1)));
++    FILE *f = fopen("started.bin", "wb");
++    fwrite(image, 1, size, f);
++    fclose(f);
++    return -1;
++}
++
++int main(int argc, char **argv)
++{
++    refuse = argc > 2;
++    heap = aligned_alloc(2 << 20, 256u << 20);
++    FILE *f = fopen(argv[1], "rb");
++    fseek(f, 0, SEEK_END);
++    long size = ftell(f);
++    rewind(f);
++    start_file = malloc(size);
++    assert(fread(start_file, 1, size, f) == (size_t)size);
++    printf("payload_run = %d\n", payload_run());
++    return 0;
++}
++'''
++
++
++@pytest.fixture(scope="module")
++def payload_host(tmp_path_factory):
++    """src/payload.c and the real gzip reader."""
++    tmp = tmp_path_factory.mktemp("payload")
++    headers = {**payload.STUB_HEADERS, **WINDOWS_STUBS}
++    headers["build/build_cfg.h"] = (f"#define CHAINLOADING\n#define ESP_STAGE2\n"
++                                    f"#define AURA_WINDOWS\n#define {OPTION}\n")
++    headers["utils.h"] = headers["utils.h"].replace(
++        "extern u8 _payload_start[];", "extern unsigned char *start_file;\n"
++        "#define _payload_start start_file")
++    headers["payload_profile.h"] += "int payload_profile_rank_fw(const void *, bool, bool);\n"
++    headers["pmu_counter.h"] = (ROOT / "src/pmu_counter.h").read_text()
++    headers["secboot.h"] = headers["secboot.h"].replace("SECBOOT_VERIFIED = 0,", "SECBOOT_VERIFIED = 0, SECBOOT_UNSIGNED = 1,") + \
++        "int secboot_check_windows_image(void *i, size_t *s, enum secboot_verdict *v);\n"
++    del headers["tinf/tinf.h"]
++    # tmp/src/payload.c finds the stubs first; "../build/" is tmp/build.
++    for name, text in headers.items():
++        path = tmp / (name if name.startswith("build/") else f"src/{name}")
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(text)
++    for name in ("payload.c", "hv/windows/hv_s2r.h", "hv/windows/hv_s2r_extoff.h",
++                 "hv/windows/hv_s2r_test.h", "hv/windows/hv_trial.h"):
++        (tmp / "src" / name).write_text((ROOT / "src" / name).read_text())
++    (tmp / "src/unit.c").write_text(PAYLOAD_UNIT)
++    flags = ["-w", "-iquote", tmp / "src", "-I", tmp / "src", "-I", ROOT / "src"]
++    cc(*flags, "-c", tmp / "src/unit.c", "-o", tmp / "payload.o")
++    tinf = [ROOT / "src/tinf" / n for n in ("crc32.c", "tinfgzip.c", "tinflate.c")]
++    (tmp / "src/main.c").write_text(PAYLOAD_MAIN)
++    # Everything else payload.c can call is a way that this build must not take.
++    symbols = lambda *a: subprocess.run(["nm", *map(str, a)], check=True, capture_output=True,
++                                        text=True).stdout
++    needed = set(re.findall(r"U _?(\w+)$", symbols(tmp / "payload.o"), re.M))
++    known = set(re.findall(r"\b(\w+)\(", PAYLOAD_MAIN)) | {"start_file", "adt", "chip_id", "next_stage",
++             "boot_cpu_idx", "nvme_keep_running_for_linux", "base", "_base", "tinf_gzip_uncompress",
++             "tinf_crc32"}
++    libc = {n for n in needed if n.startswith("_") or n in {
++        "memcpy", "memcmp", "memchr", "memset", "strlen", "strncmp", "strcmp", "strnlen", "strcpy",
++        "strchr", "strtol", "atol", "printf", "puts", "putchar", "snprintf", "tolower"}}
++    never = sorted(needed - known - libc)
++    # The ways to a file on the SSD are not even in the build.
++    assert not {"nvme_init", "rust_load_image", "chainload_load", "boot_storage_load"} & needed
++    (tmp / "src/never.c").write_text(
++        "#include <stdio.h>\n#include <stdlib.h>\n" + "".join(
++            f'void {n}(void) {{ printf("NEVER {n}\\n"); exit(3); }}\n' for n in never))
++    cc(*flags, tmp / "src/main.c", tmp / "src/never.c", tmp / "payload.o", *tinf, "-o", tmp / "run")
++    return tmp / "run"
++
++
++def firmware(size=3 << 20, image_size=0x1e00000):
++    """The first 64 bytes as a J804 firmware volume has them: an arm64 image header."""
++    body = bytearray(random.Random(1).randbytes(4096) * (size // 4096))
++    struct.pack_into("<IIQQ", body, 0, 0x10000001, 0x14001fff, 0x80000, image_size)
++    body[0x38:0x3c] = b"ARMd"
++    return bytes(body)
++
++
++def start(binary, tmp_path, monkeypatch, packed, *options):
++    monkeypatch.chdir(tmp_path)
++    (tmp_path / "file.bin").write_bytes(packed + bytes(64))
++    out = output(binary, tmp_path / "file.bin", *options)
++    started = tmp_path / "started.bin"
++    return out, started.read_bytes() if started.exists() else None
++
++
++@pytest.mark.parametrize("lines", (b"", b"winmu=0123;EFI/mu.fd\nboot=x\n", b"chainload=y\n"))
++def test_p_the_packed_firmware_starts_whole_and_unchanged(payload_host, tmp_path, monkeypatch, lines):
++    """Also with lines that name a file on the SSD: this build has only its own firmware."""
++    fd = firmware()
++    out, started = start(payload_host, tmp_path, monkeypatch, gzip.compress(fd) + lines)
++    assert started == fd
++    assert f"start {len(fd)} aligned 1" in out and "payload_run = -1" in out
++    assert "step 0x42" in out  # how far the last try came
++    assert [w for w in re.findall(r"^(checked|verdict|note|start)", out, re.M)] == [
++        "checked", "verdict", "note", "start"]
++
++
++def test_p_a_file_without_a_firmware_starts_nothing(payload_host, tmp_path, monkeypatch):
++    out, started = start(payload_host, tmp_path, monkeypatch, b"winmu=0123;EFI/mu.fd\n")
++    assert started is None and "payload_run = -1" in out
++
++
++def test_p_a_damaged_firmware_starts_nothing(payload_host, tmp_path, monkeypatch):
++    packed = bytearray(gzip.compress(firmware()))
++    packed[-6] ^= 1  # its checksum
++    out, started = start(payload_host, tmp_path, monkeypatch, bytes(packed))
++    assert started is None and "payload_run = -1" in out
++
++
++def test_p_a_refused_firmware_starts_nothing(payload_host, tmp_path, monkeypatch):
++    out, started = start(payload_host, tmp_path, monkeypatch, gzip.compress(firmware()), "refuse")
++    assert started is None and "checked" in out and "payload_run = -1" in out
++
++
++# U ------------------------------------------------------------------------------------------------
++
++PORTS_MAIN = r'''
++static void j804(void)
++{
++    /* This Mac: no usb-drd2, hpm3 on the second bus. */
++    world();
++    drd(0, "usb-drd,t8152");
++    drd(1, "usb-drd,t8152");
++    drd(3, "usb-drd,t8152");
++    add("/arm-io/nub-spmi-a0", NULL, SPMI_A0, 0, 0, 0);
++    add("/arm-io/nub-spmi-a1", NULL, SPMI_A1, 0, 0, 0);
++    hpm("/arm-io/nub-spmi-a0/hpm0", 0xc);
++    hpm("/arm-io/nub-spmi-a0/hpm1", 0xa);
++    hpm("/arm-io/nub-spmi-a1/hpm3", 0x8);
++}
++
++int main(void)
++{
++    j804();
++    assert(!t8152_usb_prep() && host(1) && host(3) && !hpm_wakes);
++    assert(t8152_usb_wake_hosts() == 2);
++    assert(hpm_wakes == 2 && !hpms[0xa].state && !hpms[0x8].state);
++    /* Port 0 stays as it is, and no controller is put back to sleep or reset. */
++    assert(hpms[0xc].state == 7 && !host(0) && !hpm_sleeps && !hpm_resets);
++
++    /* A port that is not up as a host: no power to a stick that nobody serves. */
++    j804();
++    assert(t8152_usb_wake_hosts() == 0 && !hpm_wakes);
++
++    /* Another chip. */
++    world();
++    add("/arm-io/usb-drd1", "usb-drd,t8122", DWC(1), 1, 1, PIPE(1));
++    add("/arm-io/nub-spmi-a0", NULL, SPMI_A0, 0, 0, 0);
++    hpm("/arm-io/nub-spmi-a0/hpm1", 0xa);
++    accesses = 0;
++    assert(t8152_usb_wake_hosts() == 0 && !hpm_wakes && !accesses);
++    printf("ok\n");
++}
++'''
++
++
++def test_u_only_the_ports_that_are_hosts_get_power(tmp_path):
++    for name, text in ports.STUBS.items():
++        (tmp_path / name).parent.mkdir(exist_ok=True)
++        (tmp_path / name).write_text(text)
++    for name in ("bringup_t8152.c", "bringup_t8152.h", "adt_gpio.h", "tps6598x.h"):
++        (tmp_path / name).write_text((ROOT / "src" / name).read_text())
++    (tmp_path / "main.c").write_text(ports.HARNESS.split("int main(void)")[0] + PORTS_MAIN)
++    cc("-w", "-I", tmp_path, tmp_path / "bringup_t8152.c", tmp_path / "main.c", "-o",
++       tmp_path / "ports")
++    assert output(tmp_path / "ports").strip().endswith("ok")
++
++
++# W ------------------------------------------------------------------------------------------------
++
++def test_w_the_lock_is_in_place_before_the_guest_and_after_the_last_mapping():
++    source = HV.read_text()
++    body = function(source, "int hv_boot_windows_mu_standalone(")
++    at = lambda text: body.index(text)
++    assert at("t8152_usb_wake_hosts()") < at("usb_t8152_handoff()") < at("if (hv_init() < 0)")
++    assert at("hv_windows_secboot_prepare(") < at("hv_ssd_lock_prepare(") < \
++        at("guest_ba->devtree_size = guest_adt_size")
++    assert at('"aura,windows-mtp-disabled"') < at("hv_ssd_lock_prepare(")
++    last_map = max(m.start() for m in re.finditer(r"\bhv_map_\w+\(", body))
++    assert last_map < at("hv_ssd_lock_close(") < at('sysop("tlbi vmalls12e1is")') < \
++        at("hv_ssd_lock_verify(") < at("wdt_disarm_boot()") < at("hv_start(mu_base")
++    # Each of the three stops the start.
++    for step in ("prepare", "close", "verify"):
++        tail = body[at(f"hv_ssd_lock_{step}("):]
++        assert re.match(r"[^;]*\) \{\n(\s+printf[^;]*;\n)?\s+standalone_mu_active = false;\n"
++                        r"\s+return -1;", tail), step
++    # And none of it is in another build.
++    for name in ("t8152_usb_wake_hosts()", "hv_ssd_lock_", '"aura,windows-mtp-disabled"'):
++        for found in re.finditer(re.escape(name), body):
++            before = body[:found.start()]
++            assert before.rfind(f"#ifdef {OPTION}") > before.rfind("#endif"), name
++
++
++@pytest.mark.parametrize("flags", ("WINDOWS=1 CHAINLOADING=1", "CHAINLOADING=1 ESP_STAGE2=1"))
++def test_w_the_option_needs_a_stand_alone_windows_build(flags):
++    run = subprocess.run(["gmake", "-n", f"{OPTION}=1", *flags.split(), "USE_CLANG=1"], cwd=ROOT,
++                         capture_output=True, text=True)
++    assert run.returncode and OPTION in run.stderr
+diff --git a/tests/python/test_windows_t8152_guest_ram.py b/tests/python/test_windows_t8152_guest_ram.py
+new file mode 100644
+index 00000000..53b0bd82
+--- /dev/null
++++ b/tests/python/test_windows_t8152_guest_ram.py
+@@ -0,0 +1,221 @@
++# SPDX-License-Identifier: GPL-2.0-only
++"""Which RAM a stand-alone Windows start gives the guest on T8152.
++
++iBoot lists the RAM that firmware owns in /chosen/carveout-memory-map and /chosen/memory-map, in
++no particular order. On a J804 some of it lies in the middle of RAM, about 1 GiB from its start,
++so the guest has to go between two reserved areas and not just between the lowest and the highest.
++
++The code is the layout step of hv_boot_windows_mu_standalone() itself; the reader under it is
++aura's own. The list is the one of a real J804.
++"""
++
++from pathlib import Path
++import random
++import shutil
++import subprocess
++import sys
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT / "tests/python"))
++
++from adt_host import adt_blob, adt_library  # noqa: E402
++from host_compiler import host_cc  # noqa: E402
++
++HV = ROOT / "src/hv/windows/hv.c"
++MIB, GIB = 1 << 20, 1 << 30
++T8142, T8152 = 0x8142, 0x8152
++J804 = [(name, int(base, 0), int(size, 0)) for name, base, size in (
++    line.split() for line in (ROOT / "tests/data/j804-carveout-memory-map.txt").read_text().splitlines()
++    if not line.startswith("#"))]
++RAM, RAM_SIZE = next((base, size) for name, base, size in J804 if name == "region-id-24")
++END = RAM + RAM_SIZE
++HEAP = 0x1000e000000  # aura's heap ends in region-id-45, which iBoot loaded it in
++
++MAIN = r'''
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "adt.h"
++#include "heapblock.h"
++#include "soc.h"
++#include "utils.h"
++#include "xnuboot.h"
++
++int debug_printf(const char *fmt, ...)
++{
++    va_list args;
++    va_start(args, fmt);
++    int ret = vfprintf(stderr, fmt, args);
++    va_end(args);
++    return ret;
++}
++
++void *adt;
++static u32 adt_size;
++u32 adt_get_size(void) { return adt_size; }
++struct boot_args cur_boot_args;
++u32 chip_id;
++static uintptr_t heap;
++uintptr_t heapblock_high_water(void) { return heap; }
++
++%s
++static void layout(u64 *base, u64 *top)
++{
++%s
++    *base = guest_phys_base;
++    *top = mem_top;
++}
++
++/* <chip> <heap> <ram> <ram size> <adt>...: one line "base top" for each device tree. printf() is
++ * aura's console, on stderr here. */
++int main(int argc, char **argv)
++{
++    chip_id = strtoul(argv[1], NULL, 0);
++    heap = strtoul(argv[2], NULL, 0);
++    cur_boot_args.phys_base = strtoul(argv[3], NULL, 0);
++    cur_boot_args.mem_size = strtoul(argv[4], NULL, 0);
++    for (int i = 5; i < argc; i++) {
++        FILE *f = fopen(argv[i], "rb");
++        fseek(f, 0, SEEK_END);
++        adt_size = ftell(f);
++        rewind(f);
++        adt = malloc(adt_size);
++        if (fread(adt, 1, adt_size, f) != adt_size)
++            return 2;
++        fclose(f);
++        u64 base, top;
++        layout(&base, &top);
++        fprintf(stdout, "%%lu %%lu\n", (unsigned long)base, (unsigned long)top);
++        free(adt);
++    }
++}
++'''
++
++
++def between(source, start, end):
++    at = source.index(start)
++    return source[at:source.index(end, at)]
++
++
++@pytest.fixture(scope="module")
++def host(tmp_path_factory):
++    tmp = tmp_path_factory.mktemp("guest_ram")
++    # src/utils.h includes "../build/build_cfg.h": a copy of the headers beside an empty one.
++    shutil.copytree(ROOT / "src", tmp / "src", ignore=lambda folder, names: [
++        n for n in names if not n.endswith(".h") and not Path(folder, n).is_dir()])
++    (tmp / "build").mkdir()
++    (tmp / "build/build_cfg.h").write_text("")
++    source = HV.read_text()
++    body = source[source.index("int hv_boot_windows_mu_standalone("):]
++    step = between(body, "    u64 mem_top = ", "    size_t adt_cap = ")
++    helper = "static void hv_t8152_largest_free_ram("
++    helper = between(source, helper, "\n}\n") + "\n}\n" if helper in source else ""
++    (tmp / "main.c").write_text(MAIN % (helper, step))
++    subprocess.run([*host_cc(), "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-format",
++                    "-Wno-main", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
++                    "-I", str(tmp / "src"), "-idirafter", str(ROOT / "sysinc"), str(tmp / "main.c"),
++                    str(adt_library(tmp)), "-o", str(tmp / "host")], check=True)
++    return tmp / "host"
++
++
++def tree(carveouts, memory_map=()):
++    def node(name, areas):
++        return {"name": name, "props": {
++            "AAPL,phandle": bytes(4), "region-name": b"\0",
++            **{n: base.to_bytes(8, "little") + size.to_bytes(8, "little") for n, base, size in areas}}}
++    return adt_blob({"name": "device-tree", "children": [{"name": "chosen", "children": [
++        node("carveout-memory-map", carveouts), node("memory-map", memory_map)]}]})
++
++
++def windows(host, tmp_path, trees, chip=T8152, heap=HEAP, ram=RAM, size=RAM_SIZE):
++    files = []
++    for i, blob in enumerate(trees):
++        files.append(tmp_path / f"{i}.adt")
++        files[-1].write_bytes(blob)
++    run = subprocess.run([str(host), *map(str, (chip, heap, ram, size)), *map(str, files)],
++                         capture_output=True, text=True, timeout=60,
++                         env={"ASAN_OPTIONS": "detect_leaks=0"})
++    assert run.returncode == 0, run.stderr
++    return [tuple(map(int, line.split())) for line in run.stdout.splitlines()]
++
++
++def first(heap):
++    return (heap + 64 * MIB + 16 * MIB - 1) // (16 * MIB) * (16 * MIB)
++
++
++def largest_free(areas, heap, ram, size):
++    """The size of the largest free stretch, found on a map of 16 KiB pages' edges."""
++    end, taken = ram + size, sorted(
++        (base, base + n) for _, base, n in areas if n and not (base <= ram and base + n >= ram + size))
++    best, at = 0, first(heap)
++    for lo, hi in [*taken, (end, end)]:
++        best = max(best, min(lo, end) // 0x4000 * 0x4000 - at)
++        if hi > at:
++            at = -(-hi // (16 * MIB)) * (16 * MIB)
++    return best
++
++
++def test_a_j804_gives_the_guest_its_25_gib(host, tmp_path):
++    (base, top), = windows(host, tmp_path, [tree(J804)])
++    assert (base, top) == (0x1014c000000, 0x1078d500000)
++    # Mu copies boot_args and the ADT to a fixed address (PcdBootArgsPointer, MacBookPro2026Pkg).
++    assert base < 0x10220000000 and 0x10220000000 + 16 * MIB < top
++
++
++def test_the_order_of_the_list_does_not_matter(host, tmp_path):
++    lists = [sorted(J804, key=lambda r: r[1]), sorted(J804, key=lambda r: -r[1])]
++    lists += [random.Random(i).sample(J804, len(J804)) for i in range(60)]
++    assert set(windows(host, tmp_path, map(tree, lists))) == {(0x1014c000000, 0x1078d500000)}
++
++
++def test_reserved_ram_at_the_top_only_leaves_everything_below_it(host, tmp_path):
++    top = [("region-id-24", RAM, RAM_SIZE), ("region-id-218", END - GIB, GIB)]
++    assert windows(host, tmp_path, [tree(top)]) == [(first(HEAP), END - GIB)]
++
++
++def test_what_iboot_loaded_is_reserved_too(host, tmp_path):
++    middle = ("SEPFW", 0x10400000000, 8 * MIB)
++    assert windows(host, tmp_path, [tree(J804, [middle])]) == [(0x10401000000, 0x1078d500000)]
++
++
++def test_no_reserved_byte_and_no_larger_stretch(host, tmp_path):
++    rng, maps = random.Random(8152), []
++    for _ in range(150):
++        areas = [("region-id-24", RAM, RAM_SIZE)]
++        for i in range(rng.randrange(40)):
++            base = RAM + rng.randrange(-GIB, RAM_SIZE) // 0x4000 * 0x4000
++            areas.append((f"region-id-{100 + i}", base, rng.choice((0, 0x4000, MIB, 100 * MIB, 3 * GIB))))
++        rng.shuffle(areas)
++        maps.append(areas)
++    cuts = [rng.randrange(len(areas) + 1) for areas in maps]
++    found = windows(host, tmp_path, [tree(a[:n], a[n:]) for a, n in zip(maps, cuts)])
++    assert len(found) == len(maps)
++    for areas, (base, top) in zip(maps, found):
++        assert top - base == max(largest_free(areas, HEAP, RAM, RAM_SIZE), 0)
++        assert first(HEAP) <= base <= top <= END
++        assert base == top or base % (16 * MIB) == 0
++        for name, start, size in areas:
++            if name != "region-id-24" and size and base < top:
++                assert start + size <= base or start >= top, name
++
++
++def test_no_free_ram_is_an_empty_window(host, tmp_path):
++    """Then hv_boot_windows_mu_standalone() says "too small" and starts nothing."""
++    full = [("region-id-24", RAM, RAM_SIZE), ("region-id-1", RAM, 20 * GIB),
++            ("region-id-2", RAM + 20 * GIB, RAM_SIZE - 20 * GIB)]
++    (base, top), = windows(host, tmp_path, [tree(full)])
++    assert base >= top
++
++
++def test_a_broken_entry_is_passed_over(host, tmp_path):
++    broken = [("region-id-900", 0xffffffffffff0000, 0x20000), ("region-id-901", RAM + 9 * GIB, 0),
++              ("region-id-902", RAM + 15 * GIB, (1 << 64) - RAM - 10 * GIB)]  # ends below its start
++    assert windows(host, tmp_path, [tree([*broken, *J804])]) == [(0x1014c000000, 0x1078d500000)]
++
++
++def test_other_chips_keep_their_window(host, tmp_path):
++    assert windows(host, tmp_path, [tree(J804)], chip=T8142) == [(first(HEAP), END)]
+diff --git a/tests/python/test_windows_undef_trap.py b/tests/python/test_windows_undef_trap.py
+index cf51321f..d55f900f 100644
+--- a/tests/python/test_windows_undef_trap.py
++++ b/tests/python/test_windows_undef_trap.py
+@@ -150,3 +150,68 @@ def test_a_trap_nobody_can_serve_stops_the_guest():
+         (WIN / 'hv_nv2.c').read_text()
+     trampoline = function(UNDEF, 'bool hv_handle_t8142_undef_trampoline(')
+     assert trampoline.rstrip().endswith('return false;\n}')
++
++
++def test_reads_reach_the_vector_tracking_where_it_is_needed(tmp_path):
++    """hv_track_t8142_undef_vector() runs from hv_exc_sync(): a trap answered in assembly hides a
++    new vector table from it, and the NT kernel's first PMCCNTR_EL0 read is then fatal."""
++    acct = (WIN / 'hv_el2_acct.h').read_text()
++    bits = '\n'.join(re.findall(r'^#define HV_(?:CNTPCT_)?FASTPATH_\w+ +\d+', acct, re.M))
++    source = r'''
++#include <assert.h>
++#include <stdbool.h>
++#include <stdint.h>
++typedef uint64_t u64;
++#define BIT(n) (1UL << (n))
++''' + bits + r'''
++struct hv_soc_caps { bool supports_sysreg_fastpath; };
++struct cpu_features { bool apple_sysregs_unlocked; };
++static struct hv_soc_caps caps;
++static struct cpu_features features, *cpu_features = &features;
++static bool absent_pmuv3, guest_compat, nv2_armed, timer_windows_ready;
++static u64 hv_sysreg_fastpath_flags;
++static int cntpct_refreshed;
++static const struct hv_soc_caps *hv_soc_caps_get(void) { return &caps; }
++static bool hv_nv2_cpu_armed(void) { return nv2_armed; }
++static bool hv_absent_pmuv3(void) { return absent_pmuv3; }
++static bool hv_windows_guest_compat_enabled(void) { return guest_compat; }
++static void hv_refresh_cntpct_fastpath_cpu(void) { cntpct_refreshed++; }
++''' + function((WIN / 'hv.c').read_text(), 'void hv_refresh_pmccntr_fastpath(void)') + r'''
++int main(void)
++{
++    for (int i = 0; i < 64; i++) {
++        caps.supports_sysreg_fastpath = i & 1;
++        nv2_armed = i & 2;
++        absent_pmuv3 = i & 4;
++        guest_compat = i & 8;
++        features.apple_sysregs_unlocked = i & 16;
++        timer_windows_ready = i & 32;
++        hv_sysreg_fastpath_flags = ~0UL;
++        cntpct_refreshed = 0;
++        hv_refresh_pmccntr_fastpath();
++
++        u64 want = 0;
++        if ((i & 1) && !(i & 2) && !((i & 4) && (i & 8))) {
++            want = BIT(HV_FASTPATH_CNTVCT_BIT) | BIT(HV_FASTPATH_CNTP_RO_BIT) |
++                   BIT(HV_FASTPATH_ARCH_IDREGS_BIT);
++            want |= (i & 16) ? BIT(HV_FASTPATH_APPLE_PMC0_BIT) : BIT(HV_FASTPATH_SW_PMCCNTR_BIT);
++            if (i & 32)
++                want |= BIT(HV_FASTPATH_TICKS_ALIAS_BIT);
++        }
++        assert(hv_sysreg_fastpath_flags == want);
++        assert(cntpct_refreshed == 1);
++    }
++}
++'''
++    path = tmp_path / 'fastpath.c'
++    path.write_text(source)
++    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-DENABLE_VGIC_MODULE',
++                    str(path), '-o', str(tmp_path / 'fastpath')], check=True)
++    subprocess.run([str(tmp_path / 'fastpath')], check=True)
++
++    # Every read the assembly answers is behind one of those flags, or the CNTPCT_EL0 mode.
++    asm = (WIN / 'hv_asm.S').read_text()
++    for name in ('APPLE_PMC0', 'ARCH_IDREGS', 'SW_PMCCNTR', 'CNTVCT', 'CNTP_RO'):
++        assert re.search(rf'tbz x\d, #HV_FASTPATH_{name}_BIT, [89]f', asm), name
++    sync = function((WIN / 'hv_exc.c').read_text(), 'void hv_exc_sync(struct exc_info *ctx)')
++    assert 'hv_track_t8142_undef_vector(ctx);' in sync
+diff --git a/tests/python/test_windows_wave5_unification.py b/tests/python/test_windows_wave5_unification.py
+index 504a6957..62941358 100644
+--- a/tests/python/test_windows_wave5_unification.py
++++ b/tests/python/test_windows_wave5_unification.py
+@@ -472,11 +472,11 @@ def test_phase1_gen3_dart_tlbi_compiled_e2e_and_no_hardcoded_pas(tmp_path):
+     # Standalone M6 (T8152) must keep ADT carveout trimming (e.g. MTE tag storage
+     # region-id-218), HV_WINDOWS_CPUFREQ, aura,windows-cpufreq-v1, and
+     # aura,windows-unified-display-v1 when GPU FW is measured.
+-    assert "/chosen/carveout-memory-map" in standalone_body
++    # test_windows_t8152_guest_ram.py runs the trimming on a J804's own list.
++    assert "hv_t8152_largest_free_ram(&guest_phys_base, &mem_top);" in standalone_body
+     assert "HV_WINDOWS_CPUFREQ" in standalone_body
+     assert "aura,windows-cpufreq-v1" in standalone_body
+     assert "HV_WINDOWS_UNIFIED_DISPLAY_PROPERTY" in standalone_body
+-    assert "r_end >= mem_top" in standalone_body
+ 
+ 
+ def test_phase1_shared_abis_preserved():

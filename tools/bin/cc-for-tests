@@ -1,0 +1,4 @@
+#!/bin/sh
+# Compiler for the project's self-tests only. Newer Apple compilers treat an intentional 8-letter
+# marker without an end byte as an error. Keep it a warning; every other check stays as strict as before.
+exec /usr/bin/cc "$@" -Wno-error=unterminated-string-initialization

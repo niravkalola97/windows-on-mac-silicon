@@ -1,0 +1,391 @@
+{
+  "schema_version": 1,
+  "dry_run": false,
+  "sku": "j804",
+  "name": "MacBook Pro (14-inch, M6, 2026)",
+  "soc": "T8152",
+  "jobs": 8,
+  "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804",
+  "total": 30,
+  "passed": 29,
+  "failed": 1,
+  "skipped": 0,
+  "wall_seconds": 27.731,
+  "results": [
+    {
+      "driver": "aic-hal",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.997,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/aic-hal",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/aic-hal.log",
+      "artifacts": {
+        "HalExtAppleInterruptController.dll": "4da3407a4b4ab92e3f25826bc0baa3cd49d53b09ac89c6e1614c80d3afcc037a",
+        "HalExtAppleInterruptController.inf": "8711af184f701d6566d15d925c77afbd9606d72e3e76fd4b133e21ab4669fa89"
+      }
+    },
+    {
+      "driver": "nvme",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 1.087,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/nvme",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/nvme.log",
+      "artifacts": {
+        "AppleNvme.inf": "64740d16390e37abbc740834b35ae633d86a08c74dc3f723c662c1c3c2734e27",
+        "AppleNvme.sys": "2bd3fbc8c7574b44ae1878ea84076a42d0edc16121950fce471289f115fcace5"
+      }
+    },
+    {
+      "driver": "agx-wddm",
+      "status": "fail",
+      "exit_code": 1,
+      "duration_seconds": 27.728,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/agx-wddm",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/agx-wddm.log",
+      "artifacts": {}
+    },
+    {
+      "driver": "pmp",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.853,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/pmp",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/pmp.log",
+      "artifacts": {
+        "ApplePmp.inf": "2d2ce2212a8997f5d481155e37ef8db57c8537e2667e4e61aeaa2528a62e03db",
+        "ApplePmp.sys": "36e911933029b935014f5b1b61a8be15c7518ef80ce3117bd612b33c26d1e52e"
+      }
+    },
+    {
+      "driver": "cpufreq-pep",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 1.07,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/cpufreq-pep",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/cpufreq-pep.log",
+      "artifacts": {
+        "AppleCpuFreqPep.sys": "f7b5e0cf1209b5e2ce3fdfd3e4917654fb7b6381bfbc751334f9c19d1571678f"
+      }
+    },
+    {
+      "driver": "tso",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.663,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/tso",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/tso.log",
+      "artifacts": {
+        "AppleTso.sys": "4d39f77d09892432d6d532c0e037d90e4a699c0702b2251736c73c6f0f7dd37c"
+      }
+    },
+    {
+      "driver": "smc-gpio",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.997,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/smc-gpio",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/smc-gpio.log",
+      "artifacts": {
+        "AppleSmcGpio.inf": "3d193ea98be0a2c32ef8171530e9f34b020db97301e17cfbf52ed042cadda402",
+        "AppleSmcGpio.sys": "1146395bd9d5ce3f3a2be39c9385ecdb4e142160a4e52416b821d538f6be6b05"
+      }
+    },
+    {
+      "driver": "smc-sensors",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.768,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/smc-sensors",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/smc-sensors.log",
+      "artifacts": {
+        "AppleSmcSensors.inf": "a25c0905be24c3ee0353337e30a8fce6659e21e1032de87043b6811e2b2f4c4e",
+        "AppleSmcSensors.sys": "0f88d984c5bf51375c90e89358ba1620b5ce70ddb3b4e778d7091fad926c015a"
+      }
+    },
+    {
+      "driver": "smc-buttons",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.774,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/smc-buttons",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/smc-buttons.log",
+      "artifacts": {
+        "AppleSmcButtons.inf": "cf02b5d3093c04df86e49af9247df2c8ff908f6c7f8934a76941d0a35d675bba",
+        "AppleSmcButtons.sys": "04dd26be5f0deed9edbcf8c49251f30bf269ed91fcba46ceb12f672f18a1400d"
+      }
+    },
+    {
+      "driver": "sep-attest",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 1.332,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/sep-attest",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/sep-attest.log",
+      "artifacts": {
+        "AppleSepAttest.cdf": "8e42f8b768c27a668f4110357a05e99ed38949ddc32983833c03b878b2749e92",
+        "AppleSepAttest.inf": "46e66a757a5168eea037eb5c79836d3ff55b442430a0642d45fce8791b944089",
+        "AppleSepAttest.sys": "55d27bce0f0cd1a7447e3f1ef732e25c198e43235d062ed7649e2ac8ba74d5b5",
+        "aurora-attest.exe": "f8436983456fb10fbb3eb0497894799bc72e6a112dc1398d97c52d0c201b74a9"
+      }
+    },
+    {
+      "driver": "serial",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.623,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/serial",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/serial.log",
+      "artifacts": {
+        "AppleSerial.inf": "dc232c21348150ce1aaede18243a897ff3542a276d08c0e1fb5a53a775ae0ea3",
+        "AppleSerial.sys": "62fa51d0289fd0f4bac84779b811798fd0aefaf61ae24c9d8ad28699ecb127cd"
+      }
+    },
+    {
+      "driver": "display-ext",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 2.968,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/display-ext",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/display-ext.log",
+      "artifacts": {
+        "AppleDisplayExt.inf": "c9f45e98666eb15940330ceaa984310c6e512f1458140afefa6b5f114fc804a1",
+        "AppleDisplayExt.sys": "a4430f220fcd3203dd8139f56d9a514f8f8599dfa9bde2344ff4e7a91117a510",
+        "dispext_ctl.exe": "e1035eff7647c300a64c856e1ad3dc78cf90066a3357d7583341438d83adaff7"
+      }
+    },
+    {
+      "driver": "display-ext-idd",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 1.038,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/display-ext-idd",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/display-ext-idd.log",
+      "artifacts": {
+        "AppleDisplayExtIdd.dll": "e681c9fb7cef4ac9596ef9884d96da5e1baea1607295d20c20b3045dc2de8c47",
+        "AppleDisplayExtIdd.inf": "2cecf425aa2d1b164d99a748db5147223ceb74b4346ffb3bf8a5f22e9cbdb6ed"
+      }
+    },
+    {
+      "driver": "dp-audio",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 1.6,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/dp-audio",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/dp-audio.log",
+      "artifacts": {
+        "AppleDpAudio.inf": "262e1ece83be90c921efd3bb346c2c7538df123186f74f40e2c76c1374a2a4d7",
+        "AppleDpAudio.sys": "871e17718a6fc2eb3f33403e9dc5882b94a63010c2a210caed83d977f9a0ce01"
+      }
+    },
+    {
+      "driver": "uasp",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.658,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/uasp",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/uasp.log",
+      "artifacts": {
+        "AuroraUasp.cdf": "5d24f2625f1ee62a00742376dd7d8fe27c79e2dbff59132e8ddc3884c7fdc45e",
+        "AuroraUasp.inf": "c52602cf73496f659af20d6fb83479627e8d5d1e9e23238b4b36877bb6a586fb",
+        "AuroraUasp.sys": "ed3fc2486ed57d3fd8d7b0ffc8f62c9907d18b7ab4c4a82761530a19134f23e6"
+      }
+    },
+    {
+      "driver": "smc-battery",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.628,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/smc-battery",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/smc-battery.log",
+      "artifacts": {
+        "AppleSmcBattery.inf": "ec4d4b2ea2fe55776d0176528964e70eb27ff6feee775391cb9595b746269e82",
+        "AppleSmcBattery.sys": "b28297e416d92e8b638c955c20b58a11ad7eaba6bf0e8bed64fbc43d041c6406"
+      }
+    },
+    {
+      "driver": "kbd-backlight",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.499,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/kbd-backlight",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/kbd-backlight.log",
+      "artifacts": {
+        "AppleKbdBacklight.inf": "7098480aca98e8a9a5a4745e8b4ad80c042b4f13efe8159f6e8ea21ba157af1d",
+        "AppleKbdBacklight.sys": "fcbc23550118dd63f9e1a5d8f62082b9acd4cda9588f848bffd99a5ac3cfd1e5"
+      }
+    },
+    {
+      "driver": "centauri-wireless",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 3.904,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/centauri-wireless",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/centauri-wireless.log",
+      "artifacts": {
+        "AppleCentauriBluetooth/AppleCentauriBluetooth.inf": "40d874bf8fad0df3416d6fe87377444cc75aa82e495af3a1eaf1522e7d5bb015",
+        "AppleCentauriBluetooth/AppleCentauriBluetooth.sys": "5f25f790bdeffcadc10858b79fb18711902028e7859b539ad397cca9eb859ef6",
+        "AppleCentauriBus/AppleCentauriBus.inf": "1adb87d64ab1de39c3a5b74789b387f340f794aec4a1efed1860954bc2802f1f",
+        "AppleCentauriBus/AppleCentauriBus.sys": "73e1605df009259e7d64f408b4e4de47ca735359526e3693a519654d44abe776",
+        "AppleCentauriWifi/AppleCentauriWifi.inf": "f93248b5099f212d286e578524b67af9b453914de4e767c4fd2af5a2e7a51755",
+        "AppleCentauriWifi/AppleCentauriWifi.sys": "2e7e5e6cdea6a515d8f6103e72b708b251edb894f4460c18b4f74513151fbfe2",
+        "AppleCentauriWifi/CentauriWifiControl.exe": "989c34656667472e478de58ff278261c215bba058639ffb8962c1ded3b395aa5",
+        "AppleCentauriWifi/CentauriWifiHelper.exe": "ba3466a097d18e3937b65bc49c6986c4f91171373a85f7e559961a4060818955"
+      }
+    },
+    {
+      "driver": "centauri-hfp-audio",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.629,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/centauri-hfp-audio",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/centauri-hfp-audio.log",
+      "artifacts": {
+        "AppleCentauriHfpAudio.inf": "5800804c1466c001e59d26bbdb0f316c20619111a0fd1d607d42cf77b33e4590",
+        "AppleCentauriHfpAudio.sys": "2ac1f8fb0e5feed7836d044eb9ffcc825f447b466eb84635db9ebcfa2299330e"
+      }
+    },
+    {
+      "driver": "aop-audio",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 2.397,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/aop-audio",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/aop-audio.log",
+      "artifacts": {
+        "AppleAopAudio.inf": "858bf41065e477383600162621ccac7f089bb7f29ac648d5a770803edbfbf25c",
+        "AppleAopAudio.sys": "e593601cc7a0936db76fbb15824499b7e9f30af67da22cc7c0b20930a4b88649"
+      }
+    },
+    {
+      "driver": "typec",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 1.636,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/typec",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/typec.log",
+      "artifacts": {
+        "AppleTypeC.inf": "42d02561b65a774919ed7fe46cb6458630fe6fd3a75c420c0d174fd1ccc22a3e",
+        "AppleTypeC.sys": "f71e53894f1a70d56ef729c6676c8daa07eeffab168c63ccbf4896a33bd38412",
+        "typec-status.exe": "3bf3238e8d83bded62d6eb978e5c6f71ad9ad4008bc310b61fe919f8aa362217"
+      }
+    },
+    {
+      "driver": "usb4",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 1.625,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/usb4",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/usb4.log",
+      "artifacts": {
+        "AppleUsb4.inf": "65cc59178328a4d91a216c102936373faa754ea5ac4eb8f7c5c27d210b69ee98",
+        "AppleUsb4.sys": "7f3de3aa1f343a0899bf53507c7dc3612cd8c2caa169d9a222470ef49a4cf4b8",
+        "usb4-status.exe": "4aab100925038e025e3b51352486bbb99cee84140d0a3978c652890b5e79edd6"
+      }
+    },
+    {
+      "driver": "usb4-net",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.72,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/usb4-net",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/usb4-net.log",
+      "artifacts": {
+        "AppleUsb4Net.inf": "c162b2b72b54d3ae27e5423893a8609dc941baff8308d6bbb8dc95a4f892611a",
+        "AppleUsb4Net.sys": "798f70fafc8ce20151dbfd3ef1376fde6dd9165b890b53d172126c1a1d016d42",
+        "install-usb4net.exe": "ccb0d9fa74b685ec7c85bf15911fdce03a819ec6461c34edc04ad7feda543e76"
+      }
+    },
+    {
+      "driver": "ane",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 2.089,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/ane",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/ane.log",
+      "artifacts": {
+        "AppleAne.inf": "b86c0fde0fa042b9f4f9ee98c1fe3fe57d3a965eadc26abf10fbcaf1b2026f51",
+        "AppleAne.sys": "fc246042ab150ddafcb81da34798c8ad87cd8e657f0ffa1463175c00738427dc",
+        "AppleAne.unsigned.sys": "6a21f167ab0cd4071146083a8816398cf91da48314710a0e10737b655534618f",
+        "ane-test.exe": "ae5893c21cca31c06e3dfa9d2e86f184669503fb8965006ef26e47157ba31fc2"
+      }
+    },
+    {
+      "driver": "avd",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.919,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/avd",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/avd.log",
+      "artifacts": {
+        "AppleAvd.inf": "11b697e946795a4184b3ac27bd9e6b78067e10a0c828849da4100436008178ab",
+        "AppleAvd.sys": "9a6b77f4a3e16dd43c7b08c93479db48216599f7c1729b94345d4b7d80c2b2f5",
+        "AppleAvd.unsigned.sys": "282523686b94ac37fba00e1f543bfc7569f4eb2e93185011de77d1a43dff05cb"
+      }
+    },
+    {
+      "driver": "ave",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 1.181,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/ave",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/ave.log",
+      "artifacts": {
+        "AppleAve.inf": "b35c32c75b7da8560dd001bc04ab2f3245f05a3614e92eb8567aa24b51de018b",
+        "AppleAve.sys": "5934144361442154e1778807ae0383456719f6ed193c71e16b4edcdb57de1a81",
+        "AppleAve.unsigned.sys": "225bfcfe3faf070cbf028cf4de1b48ba3c6b49e845a6ac4c811437350f3cffdf"
+      }
+    },
+    {
+      "driver": "mtp-hid",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.97,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/mtp-hid",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/mtp-hid.log",
+      "artifacts": {
+        "AppleMtpHid.inf": "1525e6e3a629514108af404eecb10def052f1537d5cf47629c895117f9ae9705",
+        "AppleMtpHid.sys": "7e9878e621164a62cede607a22774d2db09a137f39016626b847dacb6a7e1ab7"
+      }
+    },
+    {
+      "driver": "isp",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 2.244,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/isp",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/isp.log",
+      "artifacts": {
+        "AppleIsp.inf": "c9e88d74814c7ece9d11747166c25d1a2fa344c673858b452aa226f01f04d26d",
+        "AppleIsp.sys": "0e7c26796d8f86ec3f323ba9523c4b771efe3d4fc23f1f06077072a5752bcf11",
+        "AppleIsp.unsigned.sys": "63028c2e328740dc736a1eedc04bbfc2d40813ffe9974b36cf8d333653286ad5",
+        "isp-capture.exe": "72c6291dd0d7f5070144cbe6901f84ea34a400ea0fb65a92c7a4b1ed57f524ce"
+      }
+    },
+    {
+      "driver": "aop-sensors",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.95,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/aop-sensors",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/aop-sensors.log",
+      "artifacts": {
+        "AppleAopSensors.inf": "809caee779ad5bb5eaf1b6fb4e1feec43292aaa1245ee8e4712cab7e2d2eae4e",
+        "AppleAopSensors.sys": "64bcb666950a17361667a82ee21b75597b947ae37a7b60c8a23255505d17b1b5"
+      }
+    },
+    {
+      "driver": "sdhost",
+      "status": "pass",
+      "exit_code": 0,
+      "duration_seconds": 0.745,
+      "out_dir": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/sdhost",
+      "log_path": "/Users/mac/Documents/WinonMac/m6/build/drivers/j804/logs/sdhost.log",
+      "artifacts": {
+        "AppleSdHost.inf": "bf22bc88bad12839fd1ea753c488277ecefc5d771581a1eba3ac68895b5a232d",
+        "AppleSdHost.sys": "fa1bc7004c4a87c4e86d435dd8085c68ae304e3cb962376c844b3de83231e563",
+        "AppleSdHostFilter.sys": "76085dbb993e12576b942577f10bb4befb5069ced67989245ae3594f2265f25e"
+      }
+    }
+  ]
+}

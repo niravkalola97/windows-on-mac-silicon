@@ -1,0 +1,9 @@
+#!/bin/sh
+# The project's build scripts ask Homebrew where "llvm" and "lld" are and need version 22.1.8 exactly.
+# Homebrew's plain "llvm" and "lld" are newer, so answer with the @22 versions. Everything else goes to the real brew.
+if [ "$1" = "--prefix" ]; then
+    case "$2" in
+        llvm|lld) exec /opt/homebrew/bin/brew --prefix "$2@22" ;;
+    esac
+fi
+exec /opt/homebrew/bin/brew "$@"

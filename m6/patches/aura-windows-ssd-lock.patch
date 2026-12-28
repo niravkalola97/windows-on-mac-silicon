@@ -1,0 +1,517 @@
+diff --git a/docs/windows-launcher.md b/docs/windows-launcher.md
+index 69921169..875a4b3f 100644
+--- a/docs/windows-launcher.md
++++ b/docs/windows-launcher.md
+@@ -5,6 +5,15 @@ that every Apple Silicon Mac is supported or tested. Normal Aura guest loading
+ keeps its existing behavior. Windows requires an explicitly built Windows
+ personality and a matching Mu image.
+ 
++## The internal SSD is locked unless the profile says otherwise
++
++`internal_storage` is `blocked` when a profile does not name it. The launcher then removes
++`/arm-io/ans` and `/arm-io/sart-ans` from the guest ADT and keeps every 16 KiB page that holds
++one of their registers out of stage 2, also where a page is shared with a device in
++`SSD_LOCK_NEIGHBOURS`. Before guest entry it reads the map back from the target. It does not
++start Windows if one of those pages is still mapped, if the SSD was not found, or if the lock
++would close registers of any other device. `guest` gives Windows the SSD.
++
+ ## Failure model, before implementation
+ 
+ - A normal, old or incompatible Aura resident must be rejected before changing
+diff --git a/proxyclient/aura/hv/__init__.py b/proxyclient/aura/hv/__init__.py
+index f3028a85..ffa33a40 100644
+--- a/proxyclient/aura/hv/__init__.py
++++ b/proxyclient/aura/hv/__init__.py
+@@ -115,6 +115,10 @@ class HV(Reloadable):
+         self.windows_exit_breaks = 0
+         self.windows_usb = "disabled"
+         self.windows_usb_removed = []
++        self.windows_internal_storage = "guest"
++        self.windows_internal_storage_receipt = None
++        self._windows_ssd_blocked = []
++        self._windows_ssd_words = []
+         self.windows_n1 = "disabled"
+         self.windows_mtp = "disabled"
+         self.windows_cpufreq = "disabled"
+@@ -1834,6 +1838,9 @@ class HV(Reloadable):
+             self.add_tracer(irange(r.parent_addr, r.size), "HW", TraceMode.OFF)
+ 
+         if self.windows:
++            # RESERVED outranks the wide mapping above, so these addresses stay unmapped.
++            for base, size in self._windows_ssd_blocked:
++                self.add_tracer(irange(base, size), "SSD-LOCK", TraceMode.RESERVED)
+             # Preserve C-owned HCR/HACR/MDCR and timer/PMU policy. The generic
+             # host setup below is for the ordinary Aura guest personality.
+             self.map_vuart()
+@@ -2066,7 +2073,17 @@ class HV(Reloadable):
+                 path = "/arm-io/" + node.name
+                 del self.adt[path]
+                 removed.add(path)
++        aliases_removed = self._drop_windows_adt_references(removed)
++        chosen = self.adt["/chosen"]
++        chosen._properties[USB_DISABLED_PROPERTY] = 1
++        chosen._types[USB_DISABLED_PROPERTY] = (Int32ul, False)
++        self.windows_usb_removed = sorted(removed) + aliases_removed
++        for path in self.windows_usb_removed:
++            print(f"Windows USB disabled: removed {path}")
+ 
++    def _drop_windows_adt_references(self, removed):
++        """Drop the aliases and console paths that point into the removed nodes.
++        Returns the paths of the removed aliases, sorted."""
+         def reference(value):
+             if isinstance(value, bytes):
+                 try:
+@@ -2103,11 +2120,83 @@ class HV(Reloadable):
+         for key in ("stdout-path", "stdin-path", "linux,stdout-path"):
+             if key in chosen._properties and removed_reference(chosen._properties[key]):
+                 del chosen._properties[key]
+-        chosen._properties[USB_DISABLED_PROPERTY] = 1
+-        chosen._types[USB_DISABLED_PROPERTY] = (Int32ul, False)
+-        self.windows_usb_removed = sorted(removed) + ["/aliases/" + key for key in sorted(aliases_removed)]
+-        for path in self.windows_usb_removed:
+-            print(f"Windows USB disabled: removed {path}")
++        return ["/aliases/" + key for key in sorted(aliases_removed)]
++
++    # These share a register window with the SSD and lose that window while it is locked.  No
++    # firmware or Windows driver uses them there; any other device stops the launch.
++    SSD_LOCK_NEIGHBOURS = {"error-handler", "soc-misc", "pmgr", "pmgr-child", "sio", "avd", "ane", "ane1"}
++
++    def _lock_windows_internal_storage(self):
++        """Policy "blocked": the guest neither finds nor reaches the internal SSD.
++
++        Mu and Windows find the SSD through /arm-io/ans and /arm-io/sart-ans, so both nodes
++        leave the guest ADT.  That only hides it, so init() also keeps every page that holds one
++        of its registers out of stage 2, and start() reads the map back before guest entry.
++        Whole pages: next to a page mapped in part, the resident would emulate an access that
++        starts in the open part to its end, also where that runs into the closed part.
++        """
++        policy = self.windows_internal_storage
++        if policy not in ("guest", "blocked"):
++            raise ValueError(f"unknown internal storage policy {policy!r}")
++        self._windows_ssd_blocked, self._windows_ssd_words = [], []
++        self.windows_internal_storage_receipt = {"policy": policy}
++        if policy == "guest":
++            return
++
++        paths = ("/arm-io/ans", "/arm-io/sart-ans")
++        for path in paths:
++            if path not in self.adt:
++                raise ValueError(f"cannot lock the internal SSD: {path} is not in the ADT")
++        ans = self.adt[paths[0]]
++        required = {(paths[0], 0), (paths[0], 9 if "nvme-secure-bar" in ans._properties else 3),
++                    (paths[1], 0)}
++        if "iop,ascwrap-v8" in getattr(ans, "compatible", ()):
++            required.add((paths[0], 2))  # the coprocessor's mailbox
++        registers = {(path, index): self.adt[path].get_reg(index)
++                     for path in paths for index in range(len(self.adt[path].reg))}
++        missing = required - {key for key, (_, size) in registers.items() if size}
++        if missing:
++            raise ValueError(f"cannot lock the internal SSD: no register window for {sorted(missing)}")
++        for path in paths:
++            del self.adt[path]
++
++        others, neighbours = self.adt.build_addr_lookup(), set()
++        for key in sorted(registers):
++            base, size = registers[key]
++            if not size:
++                continue
++            start, stop = align_down(base), align_up(base + size)
++            for _, devices in others.overlaps(range(start, stop)):
++                neighbours.update(name.rsplit("[", 1)[0] for name, _ in devices)
++            self._windows_ssd_blocked.append((start, stop - start))
++            self._windows_ssd_words += [base, base + size - 4]
++        unknown = neighbours - self.SSD_LOCK_NEIGHBOURS
++        if unknown:
++            raise ValueError("cannot lock the internal SSD: that would also close registers of "
++                             + ", ".join(sorted(unknown)))
++        self.windows_internal_storage_receipt.update(
++            removed=list(paths) + self._drop_windows_adt_references(set(paths)),
++            blocked=[[hex(base), hex(size)] for base, size in self._windows_ssd_blocked],
++            also_closed_for=sorted(neighbours), verified=False)
++
++    def _verify_windows_ssd_lock(self):
++        """Read stage 2 back from the target: no page of the SSD may be mapped at guest entry.
++        This runs after hv_init(), so it is no WindowsLaunchRefused: start over from power-off."""
++        if self.windows_internal_storage != "blocked":
++            print("Windows internal SSD: NOT LOCKED, the guest can reach it")
++            return
++        pages = [page for base, size in self._windows_ssd_blocked
++                 for page in range(base, base + size, 0x4000)]
++        ends = [page + offset for page in pages for offset in (0, 0x3ffc)]
++        for address in ends + self._windows_ssd_words:
++            if self.p.hv_pt_walk(address) != 0:
++                raise RuntimeError(
++                    f"the internal SSD is still reachable at {address:#x}; Windows not started")
++        if not pages:
++            raise RuntimeError("the internal SSD lock covers nothing; Windows not started")
++        self.windows_internal_storage_receipt["verified"] = True
++        print(f"Windows internal SSD: LOCKED ({len(self._windows_ssd_blocked)} register windows, "
++              f"{len(pages)} pages read back)")
+ 
+     def set_windows_n1_handshake(self, value):
+         """N1: after P_HV_WINDOWS_N1_PREPARE returned 0, add /chosen/aura,windows-n1-v1
+@@ -2169,6 +2258,7 @@ class HV(Reloadable):
+     def setup_adt(self):
+         if self.windows:
+             self._strip_windows_usb_nodes()
++            self._lock_windows_internal_storage()
+             from ..windows import (N1_BYTES, N1_PROPERTY, MTP_DISABLED_PROPERTY, MTP_PROFILES,
+                                    PSCI_SUSPEND_PROPERTY, S0IX_PROPERTY, HIBER_WRITE_PROPERTY,
+                                    CPUFREQ_PROPERTY, cpufreq_handoff_marker,
+@@ -2680,6 +2770,8 @@ class HV(Reloadable):
+ 
+         print("Updating page tables...")
+         self.pt_update()
++        if self.windows:
++            self._verify_windows_ssd_lock()
+ 
+         if not self.windows:
+             adt_blob = self.adt.build()
+diff --git a/proxyclient/aura/windows.py b/proxyclient/aura/windows.py
+index 654ea8da..0bb9b664 100644
+--- a/proxyclient/aura/windows.py
++++ b/proxyclient/aura/windows.py
+@@ -459,6 +459,7 @@ class LaunchPlan:
+     on_poweroff: str = "stay"
+     gic_cpuif: str = "carrier"
+     nested_el2: bool = False
++    internal_storage: str = "blocked"  # key absent: the guest cannot reach the internal SSD
+     winsleep: bool = False
+     winhib: bool = False
+ 
+@@ -584,7 +585,8 @@ def plan_profile(filename):
+     require(set(profile) <= {"schema", "name", "target", "mu", "append", "framebuffer", "boot_args",
+                              "guest_compatibility", "usb", "n1", "reserved_memory", "serial", "mtp", "cpufreq",
+                              "xfer", "ecpu_boot_state", "unified_display", "tso", "pcie",
+-                             "on_reset", "on_poweroff", "gic_cpuif", "nested_el2"},
++                             "on_reset", "on_poweroff", "gic_cpuif", "nested_el2",
++                             "internal_storage"},
+             "unknown Windows profile field")
+     require(isinstance(profile.get("name"), str) and 0 < len(profile["name"]) <= 80, "profile name is required")
+     target = profile.get("target")
+@@ -776,6 +778,8 @@ def plan_profile(filename):
+             "nested_el2 requires a supported Apple Silicon FEAT_NV2 chip")
+     if nested_el2:
+         gic_cpuif = "software"
++    internal_storage = profile.get("internal_storage", "blocked")
++    require(internal_storage in ("blocked", "guest"), "internal_storage must be blocked or guest")
+     boot_args = profile.get("boot_args", "")
+     require(isinstance(boot_args, str) and len(boot_args.encode("ascii")) <= 255 and "\0" not in boot_args,
+             "boot_args must be at most 255 ASCII bytes without NUL")
+@@ -793,7 +797,8 @@ def plan_profile(filename):
+                       tuple(reserved), boot_args, serial, mtp, cpufreq, xfer,
+                       ecpu_boot_state=ecpu_boot_state, unified_display=unified_display, tso=tso,
+                       pcie=pcie, on_reset=on_reset, on_poweroff=on_poweroff,
+-                      gic_cpuif=gic_cpuif, nested_el2=nested_el2)
++                      gic_cpuif=gic_cpuif, nested_el2=nested_el2,
++                      internal_storage=internal_storage)
+ 
+ 
+ T8152_CHIP = 0x8152
+@@ -1399,6 +1404,7 @@ class HardwareSession:
+         preflight.iodev = self.proxy.iodev_whoami()
+         preflight.emulate_sprr = False
+         preflight.windows_usb = plan.usb
++        preflight.windows_internal_storage = getattr(plan, "internal_storage", "blocked")
+         preflight.windows_n1 = plan.n1
+         preflight.windows_mtp = plan.mtp
+         preflight.windows_cpufreq = plan.cpufreq
+@@ -1438,6 +1444,7 @@ class HardwareSession:
+         self.hv.windows_framebuffer = plan.framebuffer
+         self.hv.windows_guest_compatibility = plan.guest_compatibility
+         self.hv.windows_usb = plan.usb
++        self.hv.windows_internal_storage = getattr(plan, "internal_storage", "blocked")
+         self.hv.windows_n1 = plan.n1
+         self.hv.windows_mtp = plan.mtp
+         self.hv.windows_cpufreq = plan.cpufreq
+@@ -1493,6 +1500,7 @@ class HardwareSession:
+         record = {"guest_base": hex(self.hv.guest_base), "entry": hex(self.hv.entry),
+                   "bootargs": hex(self.hv.guest_base + self.hv.bootargs_off),
+                   "usb": plan.usb, "usb_removed": self.hv.windows_usb_removed,
++                  "internal_storage": self.hv.windows_internal_storage_receipt,
+                   "n1": self.hv.windows_n1_handoff, "memory_preflight": self.hv.windows_memory_guard,
+                   "mtp": {"profile": plan.mtp, "prepared": self.hv.windows_mtp_ready},
+                   "cpufreq": cpufreq}
+@@ -1505,6 +1513,9 @@ class HardwareSession:
+         return record
+ 
+     def start(self):
++        planned = getattr(getattr(self, "_resolved_plan", None), "internal_storage", "blocked")
++        require(self.hv.windows_internal_storage == planned,
++                "the hypervisor's internal storage policy is not the profile's")
+         return self.hv.start()
+ 
+     def system_reset(self):
+diff --git a/tests/python/test_windows_ssd_lock.py b/tests/python/test_windows_ssd_lock.py
+new file mode 100644
+index 00000000..8dca7546
+--- /dev/null
++++ b/tests/python/test_windows_ssd_lock.py
+@@ -0,0 +1,267 @@
++# SPDX-License-Identifier: GPL-2.0-only
++"""The SSD lock of a Windows launch: the internal SSD is neither listed nor reachable.
++
++Runs the real HV.init / load_raw / start of proxyclient/aura/hv against the synthetic T8152
++ADT of test_windows_t8152_launch.py, with an SSD (ans, sart-ans) added.  The proxy model keeps
++the stage-2 map it is given, so a test can ask what the guest can reach.
++"""
++
++import hashlib
++import json
++import sys
++from pathlib import Path
++
++import pytest
++
++REPO = Path(__file__).resolve().parents[2]
++sys.path[:0] = [str(REPO / "proxyclient"), str(REPO / "tests/python")]
++
++from construct import Container  # noqa: E402
++import test_windows_t8152_launch as launch  # noqa: E402
++from aura import windows  # noqa: E402
++from aura.adt import load_adt  # noqa: E402
++
++PAGE = 0x4000
++# Same shape as a T8152: two of the seven windows are shared with other devices (one of them
++# holds the mailbox of the SSD's coprocessor), one is not aligned to a page.  Made-up addresses.
++CONTROLLER = (0x221600000, 0x74000)
++EXTRA = (0x221050000, 0x4000)
++SHARED_MAILBOX = (0x216000000, 0x1c000)
++NVME = (0x225cc0000, 0x60000)
++SHARED_ERRORS = (0x223000000, 0x1000000)
++UNALIGNED = (0x225d47c00, 0x4000)
++FILTER = (0x225c50000, 0xc000)
++ALL = (CONTROLLER, EXTRA, SHARED_MAILBOX, NVME, SHARED_ERRORS, UNALIGNED, FILTER)
++
++
++def pages(window):
++    base, size = window
++    return base & ~(PAGE - 1), (base + size + PAGE - 1) & ~(PAGE - 1)
++
++
++NEIGHBOURS = tuple(address for window in ALL for address in (pages(window)[0] - 4, pages(window)[1]))
++
++
++def regs(*windows_):
++    return [Container(addr=base - launch.ARM_IO_RANGE[0], size=size) for base, size in windows_]
++
++
++def with_ssd(original, *, ans=True, sart=True, mailbox=True, surprise=None):
++    def fixture():
++        blob, args = original()
++        root = load_adt(blob)
++        arm = root["/arm-io"]
++        if ans:
++            node = arm.create_node("ans")
++            node.compatible = ["iop,ascwrap-v8"]
++            node.reg = regs(CONTROLLER, EXTRA, SHARED_MAILBOX if mailbox else (launch.ARM_IO_RANGE[0], 0),
++                            NVME, SHARED_ERRORS, UNALIGNED) + [Container(addr=0, size=0)]
++            node.create_node("iop-ans-nub")
++        if sart:
++            arm.create_node("sart-ans").reg = regs(FILTER)
++        arm.create_node("pmgr-child").reg = regs((SHARED_MAILBOX[0], 0x1fc000))
++        arm.create_node("error-handler").reg = regs((SHARED_ERRORS[0], 0x8000))
++        if surprise:
++            arm.create_node("surprise").reg = regs(surprise)
++        aliases = root.create_node("aliases")
++        aliases.ssd = "/arm-io/ans"
++        aliases.serial = "/arm-io/uart0"
++        return root.build(), args
++    return fixture
++
++
++class Stage2:
++    """What the guest can reach, from the hv_map() calls: the last call for an address wins."""
++
++    def __init__(self):
++        self.calls = []
++
++    def add(self, ipa, to, size, incr):
++        self.calls.append((ipa, to, size, incr))
++
++    def walk(self, address):
++        for ipa, to, size, incr in reversed(self.calls):
++            if ipa <= address < ipa + size:
++                return to + (address - ipa if incr else 0) if to else 0
++        return 0
++
++
++def boot(monkeypatch, storage=None, leak=None, **ssd):
++    """Launch once.  `storage` is hv.windows_internal_storage; None leaves the library default."""
++    monkeypatch.setattr(launch, "fixture", with_ssd(launch.fixture, **ssd))
++    stage2 = Stage2()
++    real = launch.HV
++
++    def build(iface, proxy, utils, windows):
++        original = proxy.hv_map
++
++        def hv_map(ipa, to, size, incr):
++            stage2.add(ipa, to, size, incr)
++            return original(ipa, to, size, incr)
++
++        def hv_pt_walk(address):
++            stage2.read_back_after = len(stage2.calls)
++            return 0x1 if address == leak else stage2.walk(address)
++
++        proxy.hv_map, proxy.hv_pt_walk = hv_map, hv_pt_walk
++        hv = real(iface, proxy, utils, windows=windows)
++        if storage is not None:
++            hv.windows_internal_storage = storage
++        return hv
++
++    monkeypatch.setattr(launch, "HV", build)
++    result = launch.run()
++    result.stage2 = stage2
++    result.guest = load_adt(result.writes[result.hv.adt_base])
++    return result
++
++
++def reachable(result, address):
++    return result.stage2.walk(address) != 0
++
++
++def test_without_the_lock_the_guest_reaches_the_ssd(monkeypatch):
++    """The reason for the lock, and proof that this model can see a reachable SSD."""
++    r = boot(monkeypatch, "guest")
++    assert "/arm-io/ans" in r.guest and "/arm-io/sart-ans" in r.guest
++    assert all(reachable(r, base) for base, _ in ALL)
++
++
++def test_the_guest_list_has_no_ssd(monkeypatch):
++    r = boot(monkeypatch, "blocked")
++    assert "/arm-io/ans" not in r.guest and "/arm-io/sart-ans" not in r.guest
++    aliases = r.guest["/aliases"]._properties
++    assert "ssd" not in aliases and "serial" in aliases
++    assert "/arm-io/uart0" in r.guest and "/arm-io/pmgr-child" in r.guest
++
++
++def test_no_page_with_an_ssd_register_is_reachable(monkeypatch):
++    """Whole pages: next to a page that is mapped in part, the resident emulates an access that
++    starts in the open part to its end, also where that runs into the closed part."""
++    r = boot(monkeypatch, "blocked")
++    for window in ALL:
++        start, stop = pages(window)
++        for address in range(start, stop, PAGE):
++            for offset in (0, 0x300, 0x1ffc, 0x3bfc, 0x3c00, 0x3ffc):
++                assert not reachable(r, address + offset), hex(address + offset)
++
++
++def test_everything_around_the_ssd_still_works(monkeypatch):
++    r = boot(monkeypatch, "blocked")
++    for address in NEIGHBOURS:
++        assert reachable(r, address), hex(address)
++    assert r.result == 2
++
++
++def test_the_map_is_read_back_after_the_last_change(monkeypatch):
++    r = boot(monkeypatch, "blocked")
++    assert r.stage2.read_back_after == len(r.stage2.calls) > 0
++
++
++def test_the_launch_says_what_it_locked(monkeypatch):
++    r = boot(monkeypatch, "blocked")
++    receipt = r.hv.windows_internal_storage_receipt
++    assert receipt["policy"] == "blocked"
++    assert receipt["removed"] == ["/arm-io/ans", "/arm-io/sart-ans", "/aliases/ssd"]
++    assert sorted(receipt["blocked"]) == sorted(
++        [hex(start), hex(stop - start)] for start, stop in map(pages, ALL))
++    assert receipt["also_closed_for"] == ["error-handler", "pmgr-child"]
++    assert receipt["verified"] is True
++
++
++@pytest.mark.parametrize("leak", [NVME[0], NVME[0] + PAGE, UNALIGNED[0], UNALIGNED[0] + UNALIGNED[1] - 4,
++                                  FILTER[0] + FILTER[1] - 4])
++def test_windows_does_not_start_if_the_mac_still_reaches_the_ssd(monkeypatch, leak):
++    started = []
++    monkeypatch.setattr(launch.HV, "_windows_hv_start", lambda self: started.append(1))
++    with pytest.raises(RuntimeError, match="SSD is still reachable") as info:
++        boot(monkeypatch, "blocked", leak=leak)
++    assert not isinstance(info.value, windows.WindowsLaunchRefused)  # hv_init() already ran
++    assert started == []
++
++
++@pytest.mark.parametrize("ssd", [{"ans": False}, {"sart": False}, {"mailbox": False}])
++def test_an_ssd_that_cannot_be_found_stops_the_launch(monkeypatch, ssd):
++    with pytest.raises(ValueError, match="cannot lock the internal SSD"):
++        boot(monkeypatch, "blocked", **ssd)
++
++
++@pytest.mark.parametrize("surprise", [(NVME[0], 0x1000), (SHARED_ERRORS[0] + 0x10000, 4),
++                                      (UNALIGNED[0] - 0x100, 4)])
++def test_the_launch_stops_if_the_lock_would_close_an_unknown_device(monkeypatch, surprise):
++    with pytest.raises(ValueError, match="cannot lock the internal SSD.*surprise"):
++        boot(monkeypatch, "blocked", surprise=surprise)
++
++
++def test_an_unknown_policy_is_refused(monkeypatch):
++    with pytest.raises(ValueError, match="internal storage"):
++        boot(monkeypatch, "maybe")
++
++
++class Parts(Exception):
++    pass
++
++
++@pytest.mark.parametrize("storage", ["blocked", "guest"])
++def test_the_launcher_hands_the_profile_to_both_hypervisor_objects(monkeypatch, tmp_path, storage):
++    """The path that boot_windows.py takes: HardwareSession.prepare, load and start."""
++    from aura import proxyutils
++
++    monkeypatch.setattr(launch, "fixture", with_ssd(launch.fixture))
++
++    def grab(iface, proxy, utils, windows):
++        raise Parts(iface, proxy, utils)
++
++    with monkeypatch.context() as patch, pytest.raises(Parts) as parts:
++        patch.setattr(launch, "HV", grab)
++        launch.run()
++    iface, proxy, utils = parts.value.args
++    stage2 = Stage2()
++    proxy.hv_map = lambda *a: (stage2.add(*a), 0)[1]
++    proxy.hv_pt_walk = stage2.walk
++    iface.tty_log = (tmp_path / "console.log").open("w")
++    monkeypatch.setattr(proxyutils, "ProxyUtils", lambda *a, **k: utils)
++    monkeypatch.setattr(proxyutils, "bootstrap_port", lambda *a: None)
++    monkeypatch.setattr(windows, "prepare_windows_secboot", lambda *a: None)
++    session = windows.HardwareSession.__new__(windows.HardwareSession)
++    session.iface, session.proxy = iface, proxy
++    session.hv = session.serial_capture = session.xfer_receipt = None
++    session._identity_bootargs, session._identity_adt_blob = utils.ba, utils.get_adt()
++    plan = windows.plan_profile(profile(tmp_path, internal_storage=storage))
++
++    session.prepare(plan)
++    record = session.load(plan)
++    assert record["internal_storage"]["policy"] == storage
++    assert session.start() == 2
++    assert (stage2.walk(NVME[0]) == 0) == (storage == "blocked")
++
++    session.hv.windows_internal_storage = "guest" if storage == "blocked" else "blocked"
++    with pytest.raises(ValueError, match="internal storage"):
++        session.start()
++
++
++def profile(tmp_path, **fields):
++    fd = tmp_path / "mu.fd"
++    fd.write_bytes(bytes(range(256)) * 64)
++    value = {"schema": "aura.windows.boot.v1", "name": "ssd-lock",
++             "target": {"chip_id": "0x8152", "model": "Mac18,1"},
++             "mu": {"path": fd.name, "sha256": hashlib.sha256(fd.read_bytes()).hexdigest(),
++                    "entry_offset": "0x0"},
++             "framebuffer": "bgra-shadow", **fields}
++    path = tmp_path / "profile.json"
++    path.write_text(json.dumps(value))
++    return path
++
++
++def test_a_profile_that_says_nothing_locks_the_ssd(tmp_path):
++    assert windows.plan_profile(profile(tmp_path)).internal_storage == "blocked"
++    assert windows.plan_profile(
++        profile(tmp_path, internal_storage="blocked")).internal_storage == "blocked"
++    assert windows.plan_profile(
++        profile(tmp_path, internal_storage="guest")).internal_storage == "guest"
++
++
++@pytest.mark.parametrize("value", ["open", "", None, True, 1])
++def test_a_profile_cannot_ask_for_anything_else(tmp_path, value):
++    with pytest.raises(ValueError, match="internal_storage must be"):
++        windows.plan_profile(profile(tmp_path, internal_storage=value))

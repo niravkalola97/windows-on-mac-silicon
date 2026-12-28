@@ -1,0 +1,912 @@
+diff --git a/drivers/AppleAgxWddm/core/agxw_agx3_compute.c b/drivers/AppleAgxWddm/core/agxw_agx3_compute.c
+index dfb9cfb9..4f634275 100644
+--- a/drivers/AppleAgxWddm/core/agxw_agx3_compute.c
++++ b/drivers/AppleAgxWddm/core/agxw_agx3_compute.c
+@@ -648,6 +648,13 @@ int agxw_g17_encode_compute_registers(const struct agxw_g17_compute_parameters *
+     return 0;
+ }
+ 
++static void put_program_register(uint8_t *raw, size_t *count,
++                                 const struct agxw_g17_compute_register *value)
++{
++    put_register(raw, 0x40u + *count * 12u, value);
++    (*count)++;
++}
++
+ int agxw_g17_encode_compute_descriptor(const struct agxw_g17_compute_descriptor *p, uint8_t *raw,
+                                        size_t len)
+ {
+@@ -655,7 +662,6 @@ int agxw_g17_encode_compute_descriptor(const struct agxw_g17_compute_descriptor
+     static const uint16_t g17p_counts[4] = {34u, 35u, 35u, 36u};
+     static const uint32_t secondary_numbers[4] = {0x10099u, 0x10091u, 0x0a5c1u, 0x0a5c9u};
+     struct agxw_g17_compute_register r[AGXW_G17_COMPUTE_REGISTER_COUNT];
+-    struct agxw_g17_compute_register prog[AGXW_G17_COMPUTE_REGISTER_MAX_COUNT];
+     uint16_t counts[4];
+     uint64_t bank = 0u, primary_alias, secondary_alias, secondary[4], secondary_offsets[4];
+     const size_t tail_off = p->registers.m5_graph != 0u ? 0xfacu : 0xfb2u;
+@@ -680,6 +686,9 @@ int agxw_g17_encode_compute_descriptor(const struct agxw_g17_compute_descriptor
+         if ((e = add(p->registers.operand_state_base, secondary_offsets[i], &secondary[i])) != 0)
+             return e;
+ 
++    /* Every check has passed. The program is written straight into raw: a second
++     * register array here would be 640 bytes at the end of the submit chain. */
++    memset(raw, 0, AGXW_G17_COMPUTE_DESCRIPTOR_BYTES);
+     if (p->registers.g17p_regs != 0u)
+     {
+         /* Linux g17/fw/m5/compute.rs:685-725: 36-register G17P silicon compute program
+@@ -692,36 +701,39 @@ int agxw_g17_encode_compute_descriptor(const struct agxw_g17_compute_descriptor
+             if (r[i].number == 0x0d4a1u || r[i].number == 0x1a141u || r[i].number == 0x0a731u ||
+                 i == 8u || i == 9u)
+                 continue;
+-            prog[reg_count++] = r[i];
+             if (r[i].number == 0x107a1u)
+             {
+-                prog[reg_count - 1u].value &= ~(UINT64_C(1) << 25);
+-                prog[reg_count++] = r_a599;
+-                prog[reg_count++] = r_d411;
++                r[i].value &= ~(UINT64_C(1) << 25);
++                put_program_register(raw, &reg_count, &r[i]);
++                put_program_register(raw, &reg_count, &r_a599);
++                put_program_register(raw, &reg_count, &r_d411);
++                continue;
+             }
++            put_program_register(raw, &reg_count, &r[i]);
+         }
+         memcpy(counts, g17p_counts, sizeof(counts));
+     }
+     else if (p->registers.matrix_ops)
+     {
+-        prog[reg_count++] = (struct agxw_g17_compute_register){0x17f1u, 1u};
++        static const struct agxw_g17_compute_register r_17f1 = {0x17f1u, 1u};
++        static const struct agxw_g17_compute_register r_17e9 = {0x17e9u, 1u};
++        put_program_register(raw, &reg_count, &r_17f1);
+         for (size_t i = 0; i < AGXW_G17_COMPUTE_REGISTER_COUNT; i++)
+         {
+             if (i == 33u)
+-                prog[reg_count++] = (struct agxw_g17_compute_register){0x17e9u, 1u};
+-            prog[reg_count++] = r[i];
++                put_program_register(raw, &reg_count, &r_17e9);
++            put_program_register(raw, &reg_count, &r[i]);
+         }
+         for (size_t i = 0; i < 4u; i++)
+             counts[i] = (uint16_t)(base_counts[i] + 2u);
+     }
+     else
+     {
+-        memcpy(prog, r, sizeof(r));
+-        reg_count = AGXW_G17_COMPUTE_REGISTER_COUNT;
++        for (size_t i = 0; i < AGXW_G17_COMPUTE_REGISTER_COUNT; i++)
++            put_program_register(raw, &reg_count, &r[i]);
+         memcpy(counts, base_counts, sizeof(counts));
+     }
+ 
+-    memset(raw, 0, AGXW_G17_COMPUTE_DESCRIPTOR_BYTES);
+     put32(raw, 0x00, 3u);
+     put32(raw, 0x0c, (uint32_t)p->registers.context_id);
+     put32(raw, 0x748, ((uint32_t)(reg_count * 12u) << 16) | (uint32_t)reg_count);
+@@ -752,8 +764,6 @@ int agxw_g17_encode_compute_descriptor(const struct agxw_g17_compute_descriptor
+     put64(raw, tail_off + 0x19u, p->zero_page);
+     for (size_t i = 0; i < 4u; i++)
+         put16(raw, 0x18u + i * 2u, counts[i]);
+-    for (size_t i = 0; i < reg_count; i++)
+-        put_register(raw, 0x40u + i * 12u, &prog[i]);
+     for (size_t i = 0; i < 4u; i++)
+     {
+         const struct agxw_g17_compute_register s = {secondary_numbers[i], secondary[i]};
+@@ -1044,9 +1054,12 @@ static int channel_config(const struct agxw_g17_compute_owner *owner, int instal
+     return agxw_g17_encode_channel_config(&c, out) != 0 ? AGXW_G17_COMPUTE_EINVAL : 0;
+ }
+ 
+-int agxw_g17_compute_install_encode(const struct agxw_g17_compute_objects *objects,
+-                                    const struct agxw_g17_compute_owner *owner,
+-                                    const struct agxw_g17_translated_compute *command)
++/* The queue half of the install. Out of line so that its records are not on the
++ * stack while the descriptor is encoded. */
++static __attribute__((noinline)) int
++compute_install_encode_queue(const struct agxw_g17_compute_objects *objects,
++                             const struct agxw_g17_compute_owner *owner,
++                             const struct agxw_g17_translated_compute *command)
+ {
+     struct agxw_g17_sksm_prepared prepared;
+     struct agxw_g17_channel_state_reset_values reset_values;
+@@ -1056,13 +1069,6 @@ int agxw_g17_compute_install_encode(const struct agxw_g17_compute_objects *objec
+     const size_t queue = (size_t)QUEUE_ID * 0xc0u;
+     int e;
+ 
+-    /* The submitted count is the host's; firmware republishes the completed
+-     * count into the scheduler record each generation. */
+-    put32(objects->signals, 0, 1u);
+-    if ((e = compute_encode_descriptor_slot_impl(objects->descriptor, objects->desc_ring,
+-                                                 objects->signals, NULL, owner, command, 1u,
+-                                                 0u)) != 0)
+-        return e;
+     put64(objects->list, 8, LIST);
+     if ((e = agxw_g17_compute_prepare_entry_slot_ex(1u, 0u, command->matrix_ops,
+                                                     owner->g17p_regs != 0u ? 1u : 0u,
+@@ -1103,6 +1109,22 @@ int agxw_g17_compute_install_encode(const struct agxw_g17_compute_objects *objec
+     return 0;
+ }
+ 
++int agxw_g17_compute_install_encode(const struct agxw_g17_compute_objects *objects,
++                                    const struct agxw_g17_compute_owner *owner,
++                                    const struct agxw_g17_translated_compute *command)
++{
++    int e;
++
++    /* The submitted count is the host's; firmware republishes the completed
++     * count into the scheduler record each generation. */
++    put32(objects->signals, 0, 1u);
++    if ((e = compute_encode_descriptor_slot_impl(objects->descriptor, objects->desc_ring,
++                                                 objects->signals, NULL, owner, command, 1u,
++                                                 0u)) != 0)
++        return e;
++    return compute_install_encode_queue(objects, owner, command);
++}
++
+ void agxw_g17_compute_counters(const uint8_t *graph, uint32_t out[3])
+ {
+     out[0] = get32(graph, POINTERS);
+diff --git a/drivers/AppleAgxWddm/core/agxw_agx3_job.c b/drivers/AppleAgxWddm/core/agxw_agx3_job.c
+index 5f36ddaa..cad73df7 100644
+--- a/drivers/AppleAgxWddm/core/agxw_agx3_job.c
++++ b/drivers/AppleAgxWddm/core/agxw_agx3_job.c
+@@ -1154,7 +1154,8 @@ static int translate_to(struct agxw_g17_job *j, const void *payload, size_t byte
+                                                    USER_END};
+     int status;
+     triangle_parameters(&j->next_profile, &j->next_profile_controls);
+-    status = agxw_g17_translate_render_detail((const uint8_t *)payload, bytes, NULL, NULL, &space,
++    status = agxw_g17_translate_render_detail(&j->translate_ws, (const uint8_t *)payload, bytes, NULL,
++                                              NULL, &space,
+                                               &j->next_profile, &j->next_profile_controls, p, ctl,
+                                               usc_required, refusal != NULL ? &refusal->detail : NULL);
+     if (refusal != NULL)
+@@ -1839,13 +1840,13 @@ static int encode_descriptors_slot(struct agxw_g17_job *j, uint32_t slot, uint8_
+ 
+     ctl.g17p_regs = job_is_g17p(j) ? 1u : 0u;
+     ctl.num_clusters = job_num_clusters(j);
+-    if ((status = agxw_g17_build_ta_descriptor_base(&j->parameters, &ctl, &objects,
++    if ((status = agxw_g17_build_ta_descriptor_base_ws(&j->encode_ws, &j->parameters, &ctl, &objects,
+                                                     &metadata, slot_desc_low(slot, 0u), ta,
+                                                     AGXW_G17_TA_DESCRIPTOR_SIZE)) != 0)
+         return fail(j, AGXW_G17_JOB_ERR_ENCODE, 0x7a000000u | (uint32_t)status);
+     metadata.submit_sequence = 0;
+-    if ((status = agxw_g17_build_fragment_descriptor_base(
+-             &j->parameters, &ctl, &objects, &metadata, slot_desc_low(slot, 1u), fragment,
++    if ((status = agxw_g17_build_fragment_descriptor_base_ws(
++             &j->encode_ws, &j->parameters, &ctl, &objects, &metadata, slot_desc_low(slot, 1u), fragment,
+              AGXW_G17_FRAGMENT_DESCRIPTOR_SIZE)) != 0)
+         return fail(j, AGXW_G17_JOB_ERR_ENCODE, 0xf0000000u | (uint32_t)status);
+     fragment_usc.required_bytes = j->usc_required[1];
+@@ -4931,7 +4932,8 @@ int agxw_g17_job_submit_compute_ex(struct agxw_g17_job *j, const void *payload,
+     {
+         const int reuse = j->compute_prepared_valid && j->compute_prepared_payload == payload &&
+                           j->compute_prepared_bytes == bytes && j->compute_prepared_vm == j->vm;
+-        struct agxw_g17_translated_compute cached = j->compute_prepared;
++        if (reuse)
++            t = j->compute_prepared;
+         clear_prepared_command(j);
+         memset(&j->refusal, 0, sizeof(j->refusal));
+         if (pipelined)
+@@ -4948,9 +4950,7 @@ int agxw_g17_job_submit_compute_ex(struct agxw_g17_job *j, const void *payload,
+                 return AGXW_G17_JOB_ERR_STATE;
+         }
+         /* drm.rs, then the stream words: nothing written on refusal. */
+-        if (reuse)
+-            t = cached;
+-        else if ((status = check_compute(j, payload, bytes, &j->refusal, &t)) != 0)
++        if (!reuse && (status = check_compute(j, payload, bytes, &j->refusal, &t)) != 0)
+             return status;
+     }
+     if (resource_plan != NULL && resource_plan->valid)
+diff --git a/drivers/AppleAgxWddm/core/agxw_agx3_job.h b/drivers/AppleAgxWddm/core/agxw_agx3_job.h
+index 01c96b9e..2e41fca1 100644
+--- a/drivers/AppleAgxWddm/core/agxw_agx3_job.h
++++ b/drivers/AppleAgxWddm/core/agxw_agx3_job.h
+@@ -667,6 +667,8 @@ struct agxw_g17_job {
+     struct agxw_g17_render_parameters next_profile; /* the reference profile, per translation */
+     struct agxw_g17_render_controls next_profile_controls;
+     uint64_t next_usc_required[2];
++    struct agxw_g17_encode_workspace encode_ws; /* working copies while encoding descriptors */
++    struct agxw_g17_translate_workspace translate_ws; /* the same while translating a render */
+     /* Item 90: hand-offs to later device VMs (agxw_g17_job_rebind). */
+     uint32_t handoffs;
+     uint8_t needs_command; /* the next generation must bring its own command */
+diff --git a/drivers/AppleAgxWddm/core/agxw_agx3_render.c b/drivers/AppleAgxWddm/core/agxw_agx3_render.c
+index 9dacc760..4e50ecb4 100644
+--- a/drivers/AppleAgxWddm/core/agxw_agx3_render.c
++++ b/drivers/AppleAgxWddm/core/agxw_agx3_render.c
+@@ -825,12 +825,12 @@ static uint64_t sign_extend_u32(uint32_t value)
+                                                                    : 0);
+ }
+ 
+-int agxw_g17_build_ta_registers(const struct agxw_g17_render_parameters *p,
+-                                const struct agxw_g17_render_controls *controls,
+-                                struct agxw_g17_register_write out[AGXW_G17_TA_REGISTER_COUNT])
++int agxw_g17_build_ta_registers_ws(struct agxw_g17_encode_workspace *ws,
++                                   const struct agxw_g17_render_parameters *p,
++                                   const struct agxw_g17_render_controls *controls,
++                                   struct agxw_g17_register_write out[AGXW_G17_TA_REGISTER_COUNT])
+ {
+-    struct agxw_g17_render_parameters common_parameters = *p;
+-    struct agxw_g17_register_write common[AGXW_G17_DESC_TA_REGISTER_COUNT];
++    struct agxw_g17_register_write *const common = ws->common_ta;
+     struct register_list list;
+     uint64_t unused, source;
+     int e;
+@@ -838,8 +838,9 @@ int agxw_g17_build_ta_registers(const struct agxw_g17_render_parameters *p,
+     const int g17p = controls->g17p_regs != 0u;
+     const uint64_t topo_term = controls->num_clusters > 4u ? UINT64_C(0x9c) : 0u;
+ 
+-    common_parameters.layermeta = p->layermeta != 0u ? p->layermeta : p->heapmeta;
+-    if ((e = agxw_g17_desc_build_ta_registers(&common_parameters, common)) != 0)
++    ws->common_parameters = *p;
++    ws->common_parameters.layermeta = p->layermeta != 0u ? p->layermeta : p->heapmeta;
++    if ((e = agxw_g17_desc_build_ta_registers(&ws->common_parameters, common)) != 0)
+         return e;
+     if ((controls->ta_dispatch_control & 1) != 0)
+         return AGXW_G17_RENDER_DISPATCH_BIT_ALREADY_SET;
+@@ -925,12 +926,12 @@ int agxw_g17_build_ta_registers(const struct agxw_g17_render_parameters *p,
+     return list_finish(&list);
+ }
+ 
+-int agxw_g17_build_fragment_registers(
+-    const struct agxw_g17_render_parameters *p, const struct agxw_g17_render_controls *controls,
++int agxw_g17_build_fragment_registers_ws(
++    struct agxw_g17_encode_workspace *ws, const struct agxw_g17_render_parameters *p,
++    const struct agxw_g17_render_controls *controls,
+     struct agxw_g17_register_write out[AGXW_G17_FRAGMENT_REGISTER_COUNT])
+ {
+-    struct agxw_g17_render_parameters common_parameters = *p;
+-    struct agxw_g17_register_write common[AGXW_G17_DESC_FRAGMENT_REGISTER_COUNT];
++    struct agxw_g17_register_write *const common = ws->common_fragment;
+     struct register_list list;
+     uint64_t geometry_bits;
+     unsigned dispatch_writes = 0, tile_writes = 0;
+@@ -938,8 +939,9 @@ int agxw_g17_build_fragment_registers(
+     const uint64_t topo_term = controls->num_clusters > 4u ? UINT64_C(0x9c) : 0u;
+     int e;
+ 
+-    common_parameters.layermeta = p->layermeta != 0u ? p->layermeta : p->heapmeta;
+-    if ((e = agxw_g17_desc_build_fragment_registers(&common_parameters, common)) != 0)
++    ws->common_parameters = *p;
++    ws->common_parameters.layermeta = p->layermeta != 0u ? p->layermeta : p->heapmeta;
++    if ((e = agxw_g17_desc_build_fragment_registers(&ws->common_parameters, common)) != 0)
+         return e;
+     if ((e = m5_tile_state(p, controls->fragment_tile_flags, &geometry_bits)) != 0)
+         return e;
+@@ -1112,24 +1114,25 @@ static int alias_offset(uint64_t alias, uint64_t offset, uint64_t *address)
+     return AGXW_G17_RENDER_OK;
+ }
+ 
+-int agxw_g17_build_ta_descriptor_base(const struct agxw_g17_render_parameters *p,
+-                                      const struct agxw_g17_render_controls *controls,
+-                                      const struct agxw_g17_descriptor_objects *objects,
+-                                      const struct agxw_g17_descriptor_metadata *metadata,
+-                                      uint64_t low_alias, uint8_t *raw, size_t raw_len)
++int agxw_g17_build_ta_descriptor_base_ws(struct agxw_g17_encode_workspace *ws,
++                                         const struct agxw_g17_render_parameters *p,
++                                         const struct agxw_g17_render_controls *controls,
++                                         const struct agxw_g17_descriptor_objects *objects,
++                                         const struct agxw_g17_descriptor_metadata *metadata,
++                                         uint64_t low_alias, uint8_t *raw, size_t raw_len)
+ {
+-    struct agxw_g17_render_controls c = *controls;
+-    struct agxw_g17_register_write registers[AGXW_G17_TA_REGISTER_COUNT];
++    struct agxw_g17_render_controls *const c = &ws->controls;
+     const size_t reg_count =
+-        c.g17p_regs != 0u ? AGXW_G17_G17P_TA_REGISTER_COUNT : AGXW_G17_TA_REGISTER_COUNT;
++        controls->g17p_regs != 0u ? AGXW_G17_G17P_TA_REGISTER_COUNT : AGXW_G17_TA_REGISTER_COUNT;
+     uint64_t program, unused;
+     int e;
+ 
+-    if ((e = work_key(p, metadata, &c.ta.work_key)) != 0 ||
++    *c = *controls;
++    if ((e = work_key(p, metadata, &c->ta.work_key)) != 0 ||
+         (e = alias_offset(low_alias, 0x60, &program)) != 0 ||
+         (e = alias_offset(low_alias, AGXW_G17_TA_DESCRIPTOR_SIZE, &unused)) != 0 ||
+-        (e = agxw_g17_build_ta_registers(p, &c, registers)) != 0 ||
+-        (e = agxw_g17_desc_build_ta_descriptor_base(p, objects, metadata, registers,
++        (e = agxw_g17_build_ta_registers_ws(ws, p, c, ws->ta)) != 0 ||
++        (e = agxw_g17_desc_build_ta_descriptor_base(p, objects, metadata, ws->ta,
+                                                     reg_count, raw, raw_len)) != 0)
+         return e;
+     put_u16(raw, 0x38, (uint16_t)(reg_count - 3));
+@@ -1139,25 +1142,25 @@ int agxw_g17_build_ta_descriptor_base(const struct agxw_g17_render_parameters *p
+     return AGXW_G17_RENDER_OK;
+ }
+ 
+-int agxw_g17_build_fragment_descriptor_base(const struct agxw_g17_render_parameters *p,
+-                                            const struct agxw_g17_render_controls *controls,
+-                                            const struct agxw_g17_descriptor_objects *objects,
+-                                            const struct agxw_g17_descriptor_metadata *metadata,
+-                                            uint64_t low_alias, uint8_t *raw, size_t raw_len)
++int agxw_g17_build_fragment_descriptor_base_ws(
++    struct agxw_g17_encode_workspace *ws, const struct agxw_g17_render_parameters *p,
++    const struct agxw_g17_render_controls *controls,
++    const struct agxw_g17_descriptor_objects *objects,
++    const struct agxw_g17_descriptor_metadata *metadata, uint64_t low_alias, uint8_t *raw,
++    size_t raw_len)
+ {
+     static const uint32_t pointers[4][2] = {
+         {0x7a0, 0xa0}, {0xec0, 0x7c0}, {0x15e0, 0xee0}, {0x1d00, 0x1600}};
+-    struct agxw_g17_render_controls c = *controls;
+-    struct agxw_g17_render_parameters store_p = *p;
+-    struct agxw_g17_render_parameters load_p = *p;
+-    struct agxw_g17_register_write main_program[AGXW_G17_FRAGMENT_REGISTER_COUNT];
+-    struct agxw_g17_register_write store[AGXW_G17_PARTIAL_STORE_REGISTER_COUNT];
+-    struct agxw_g17_register_write resume[AGXW_G17_PARTIAL_RESUME_REGISTER_COUNT];
+-    struct agxw_g17_register_write load[AGXW_G17_PARTIAL_LOAD_REGISTER_COUNT];
++    struct agxw_g17_render_controls *const c = &ws->controls;
++    struct agxw_g17_render_parameters *const store_p = &ws->store_parameters;
++    struct agxw_g17_render_parameters *const load_p = &ws->load_parameters;
+     struct agxw_g17_fragment_programs programs;
+     uint64_t unused, address;
+     int e;
+ 
++    *c = *controls;
++    *store_p = *p;
++    *load_p = *p;
+     /* On the first partial render (PARTIAL_STORE), preserve loadOp from
+      * depth_flags (never force z_load/s_load on an uninitialized buffer) and
+      * only force z_store/s_store. PARTIAL_RESUME forces both load and store
+@@ -1166,25 +1169,25 @@ int agxw_g17_build_fragment_descriptor_base(const struct agxw_g17_render_paramet
+      * all three match p->partial_depth_flags (0). */
+     if (p->depth_buffer != 0u || p->stencil_buffer != 0u)
+     {
+-        store_p.partial_depth_flags =
++        store_p->partial_depth_flags =
+             p->depth_flags | (p->depth_buffer != 0u ? (UINT64_C(1) << 19) : 0u) |
+             (p->stencil_buffer != 0u ? (UINT64_C(1) << 18) : 0u);
+         /* Linux g17/fw/render.rs:1085-1091: partial store forces empty tiles
+          * when either stored ZLS address (depth or stencil) exists. */
+-        store_p.tile_config |= UINT64_C(0x10000);
+-        load_p.partial_depth_flags =
++        store_p->tile_config |= UINT64_C(0x10000);
++        load_p->partial_depth_flags =
+             p->depth_flags | (p->depth_buffer != 0u ? (UINT64_C(1) << 15) : 0u) |
+             (p->stencil_buffer != 0u ? (UINT64_C(1) << 14) : 0u);
+     }
+ 
+-    if ((e = work_key(p, metadata, &c.fragment.work_key)) != 0 ||
++    if ((e = work_key(p, metadata, &c->fragment.work_key)) != 0 ||
+         (e = alias_offset(low_alias, AGXW_G17_FRAGMENT_DESCRIPTOR_SIZE, &unused)) != 0 ||
+-        (e = agxw_g17_build_fragment_registers(p, &c, main_program)) != 0 ||
+-        (e = agxw_g17_build_partial_store_registers(&store_p, &c, store)) != 0 ||
+-        (e = agxw_g17_build_partial_resume_registers(p, &c, resume)) != 0 ||
+-        (e = agxw_g17_build_partial_load_registers(&load_p, &c, load)) != 0)
++        (e = agxw_g17_build_fragment_registers_ws(ws, p, c, ws->fragment)) != 0 ||
++        (e = agxw_g17_build_partial_store_registers(store_p, c, ws->store)) != 0 ||
++        (e = agxw_g17_build_partial_resume_registers(p, c, ws->resume)) != 0 ||
++        (e = agxw_g17_build_partial_load_registers(load_p, c, ws->load)) != 0)
+         return e;
+-    const int g17p = c.g17p_regs != 0u;
++    const int g17p = c->g17p_regs != 0u;
+     const size_t store_count = g17p ? AGXW_G17_G17P_PARTIAL_STORE_REGISTER_COUNT
+                                     : AGXW_G17_PARTIAL_STORE_REGISTER_COUNT;
+     const size_t resume_count = g17p ? AGXW_G17_G17P_PARTIAL_RESUME_REGISTER_COUNT
+@@ -1195,16 +1198,16 @@ int agxw_g17_build_fragment_descriptor_base(const struct agxw_g17_render_paramet
+      * so the main end-of-tile program resolves tiles drawn in earlier segments. */
+     for (size_t i = 0; i < load_count; i++)
+     {
+-        if (load[i].number == 0x10039u)
+-            load[i].value |= UINT64_C(0x10000);
++        if (ws->load[i].number == 0x10039u)
++            ws->load[i].value |= UINT64_C(0x10000);
+     }
+-    programs.main = main_program;
++    programs.main = ws->fragment;
+     programs.main_count = AGXW_G17_FRAGMENT_REGISTER_COUNT;
+-    programs.store = store;
++    programs.store = ws->store;
+     programs.store_count = store_count;
+-    programs.resume = resume;
++    programs.resume = ws->resume;
+     programs.resume_count = resume_count;
+-    programs.load = load;
++    programs.load = ws->load;
+     programs.load_count = load_count;
+     if ((e = agxw_g17_desc_build_fragment_descriptor_base(p, objects, metadata, &programs, raw,
+                                                           raw_len)) != 0)
+diff --git a/drivers/AppleAgxWddm/core/agxw_agx3_render.h b/drivers/AppleAgxWddm/core/agxw_agx3_render.h
+index 729e440f..a7aa88fb 100644
+--- a/drivers/AppleAgxWddm/core/agxw_agx3_render.h
++++ b/drivers/AppleAgxWddm/core/agxw_agx3_render.h
+@@ -286,11 +286,28 @@ int agxw_g17_apply_usc_submission_state(uint8_t *ta, size_t ta_len, uint8_t *fra
+                                         size_t fragment_len,
+                                         const struct agxw_g17_usc_state *ta_state,
+                                         const struct agxw_g17_usc_state *fragment_state);
+-int agxw_g17_build_ta_registers(const struct agxw_g17_render_parameters *p,
+-                                const struct agxw_g17_render_controls *controls,
+-                                struct agxw_g17_register_write out[AGXW_G17_TA_REGISTER_COUNT]);
+-int agxw_g17_build_fragment_registers(
+-    const struct agxw_g17_render_parameters *p, const struct agxw_g17_render_controls *controls,
++/* Working copies for the four builders below, about 9 KiB. They are kept in the
++ * job, not on the stack: these run at the end of the submit call chain, which
++ * must stay within the 8 KiB checked by tests/check-linked-kernel-stack.py.
++ * The caller owns the workspace for the whole call; contents do not carry over. */
++struct agxw_g17_encode_workspace {
++    struct agxw_g17_render_controls controls;
++    struct agxw_g17_render_parameters common_parameters, store_parameters, load_parameters;
++    struct agxw_g17_register_write common_ta[AGXW_G17_DESC_TA_REGISTER_COUNT];
++    struct agxw_g17_register_write common_fragment[AGXW_G17_DESC_FRAGMENT_REGISTER_COUNT];
++    struct agxw_g17_register_write ta[AGXW_G17_TA_REGISTER_COUNT];
++    struct agxw_g17_register_write fragment[AGXW_G17_FRAGMENT_REGISTER_COUNT];
++    struct agxw_g17_register_write store[AGXW_G17_PARTIAL_STORE_REGISTER_COUNT];
++    struct agxw_g17_register_write resume[AGXW_G17_PARTIAL_RESUME_REGISTER_COUNT];
++    struct agxw_g17_register_write load[AGXW_G17_PARTIAL_LOAD_REGISTER_COUNT];
++};
++int agxw_g17_build_ta_registers_ws(struct agxw_g17_encode_workspace *ws,
++                                   const struct agxw_g17_render_parameters *p,
++                                   const struct agxw_g17_render_controls *controls,
++                                   struct agxw_g17_register_write out[AGXW_G17_TA_REGISTER_COUNT]);
++int agxw_g17_build_fragment_registers_ws(
++    struct agxw_g17_encode_workspace *ws, const struct agxw_g17_render_parameters *p,
++    const struct agxw_g17_render_controls *controls,
+     struct agxw_g17_register_write out[AGXW_G17_FRAGMENT_REGISTER_COUNT]);
+ int agxw_g17_build_partial_store_registers(
+     const struct agxw_g17_render_parameters *p, const struct agxw_g17_render_controls *controls,
+@@ -303,17 +320,57 @@ int agxw_g17_build_partial_load_registers(
+     struct agxw_g17_register_write out[AGXW_G17_PARTIAL_LOAD_REGISTER_COUNT]);
+ /* The complete M5 TA (0x9c0) and fragment (0x2240) records with all register
+  * programs; low_alias is the record's lower-root GPU address. Every refusal
+- * leaves raw unchanged. Stack use is a few KiB (register arrays). */
+-int agxw_g17_build_ta_descriptor_base(const struct agxw_g17_render_parameters *p,
+-                                      const struct agxw_g17_render_controls *controls,
+-                                      const struct agxw_g17_descriptor_objects *objects,
+-                                      const struct agxw_g17_descriptor_metadata *metadata,
+-                                      uint64_t low_alias, uint8_t *raw, size_t raw_len);
+-int agxw_g17_build_fragment_descriptor_base(const struct agxw_g17_render_parameters *p,
+-                                            const struct agxw_g17_render_controls *controls,
+-                                            const struct agxw_g17_descriptor_objects *objects,
+-                                            const struct agxw_g17_descriptor_metadata *metadata,
+-                                            uint64_t low_alias, uint8_t *raw, size_t raw_len);
++ * leaves raw unchanged. */
++int agxw_g17_build_ta_descriptor_base_ws(struct agxw_g17_encode_workspace *ws,
++                                         const struct agxw_g17_render_parameters *p,
++                                         const struct agxw_g17_render_controls *controls,
++                                         const struct agxw_g17_descriptor_objects *objects,
++                                         const struct agxw_g17_descriptor_metadata *metadata,
++                                         uint64_t low_alias, uint8_t *raw, size_t raw_len);
++int agxw_g17_build_fragment_descriptor_base_ws(
++    struct agxw_g17_encode_workspace *ws, const struct agxw_g17_render_parameters *p,
++    const struct agxw_g17_render_controls *controls,
++    const struct agxw_g17_descriptor_objects *objects,
++    const struct agxw_g17_descriptor_metadata *metadata, uint64_t low_alias, uint8_t *raw,
++    size_t raw_len);
++
++/* Host tests only: the same builders with the workspace on the stack. */
++#if !defined(_KERNEL_MODE)
++static inline int agxw_g17_build_ta_registers(
++    const struct agxw_g17_render_parameters *p, const struct agxw_g17_render_controls *controls,
++    struct agxw_g17_register_write out[AGXW_G17_TA_REGISTER_COUNT])
++{
++    struct agxw_g17_encode_workspace ws;
++    return agxw_g17_build_ta_registers_ws(&ws, p, controls, out);
++}
++static inline int agxw_g17_build_fragment_registers(
++    const struct agxw_g17_render_parameters *p, const struct agxw_g17_render_controls *controls,
++    struct agxw_g17_register_write out[AGXW_G17_FRAGMENT_REGISTER_COUNT])
++{
++    struct agxw_g17_encode_workspace ws;
++    return agxw_g17_build_fragment_registers_ws(&ws, p, controls, out);
++}
++static inline int agxw_g17_build_ta_descriptor_base(
++    const struct agxw_g17_render_parameters *p, const struct agxw_g17_render_controls *controls,
++    const struct agxw_g17_descriptor_objects *objects,
++    const struct agxw_g17_descriptor_metadata *metadata, uint64_t low_alias, uint8_t *raw,
++    size_t raw_len)
++{
++    struct agxw_g17_encode_workspace ws;
++    return agxw_g17_build_ta_descriptor_base_ws(&ws, p, controls, objects, metadata, low_alias,
++                                                raw, raw_len);
++}
++static inline int agxw_g17_build_fragment_descriptor_base(
++    const struct agxw_g17_render_parameters *p, const struct agxw_g17_render_controls *controls,
++    const struct agxw_g17_descriptor_objects *objects,
++    const struct agxw_g17_descriptor_metadata *metadata, uint64_t low_alias, uint8_t *raw,
++    size_t raw_len)
++{
++    struct agxw_g17_encode_workspace ws;
++    return agxw_g17_build_fragment_descriptor_base_ws(&ws, p, controls, objects, metadata,
++                                                      low_alias, raw, raw_len);
++}
++#endif
+ 
+ /* ---- render_target.rs ---- */
+ 
+diff --git a/drivers/AppleAgxWddm/core/agxw_agx3_translate.c b/drivers/AppleAgxWddm/core/agxw_agx3_translate.c
+index 3fa69d36..7a3b311d 100644
+--- a/drivers/AppleAgxWddm/core/agxw_agx3_translate.c
++++ b/drivers/AppleAgxWddm/core/agxw_agx3_translate.c
+@@ -798,53 +798,54 @@ int agxw_g18_translate_render_command(const struct agxw_g17_render_command *comm
+ }
+ 
+ /* drm.rs M5Queue::submit, render command (lines 304-362). */
+-int agxw_g17_translate_render(const uint8_t *payload, size_t bytes,
+-                              const struct agxw_g17_attachment_list *vertex_attachments,
+-                              const struct agxw_g17_attachment_list *fragment_attachments,
+-                              const struct agxw_g17_translate_space *space,
+-                              const struct agxw_g17_render_parameters *profile,
+-                              const struct agxw_g17_render_controls *profile_controls,
+-                              struct agxw_g17_render_parameters *out_parameters,
+-                              struct agxw_g17_render_controls *out_controls,
+-                              uint64_t usc_required[2])
++int agxw_g17_translate_render_ws(struct agxw_g17_translate_workspace *ws,
++                                 const uint8_t *payload, size_t bytes,
++                                 const struct agxw_g17_attachment_list *vertex_attachments,
++                                 const struct agxw_g17_attachment_list *fragment_attachments,
++                                 const struct agxw_g17_translate_space *space,
++                                 const struct agxw_g17_render_parameters *profile,
++                                 const struct agxw_g17_render_controls *profile_controls,
++                                 struct agxw_g17_render_parameters *out_parameters,
++                                 struct agxw_g17_render_controls *out_controls,
++                                 uint64_t usc_required[2])
+ {
+-    struct agxw_g17_render_command command;
+-    struct agxw_g17_translated_render translated;
++    struct agxw_g17_render_command *const command = &ws->command;
++    struct agxw_g17_translated_render *const translated = &ws->translated;
+     struct agxw_g17_render_controls controls;
+-    struct agxw_g17_render_parameters *p = &translated.parameters;
++    struct agxw_g17_render_parameters *p = &translated->parameters;
+     int e, z16;
+ 
+-    if ((e = agxw_g17_parse_render_command(payload, bytes, &command)) != 0)
++    if ((e = agxw_g17_parse_render_command(payload, bytes, command)) != 0)
+         return e;
+     /* G17 advertises no EXACT_PRIOR_BARRIERS (agxw_agx3_params.c): an exact
+      * prior ordinal could only name a dependency this queue does not track. */
+-    if (command.prior_vdm != 0u || command.prior_cdm != 0u)
++    if (command->prior_vdm != 0u || command->prior_cdm != 0u)
+         return AGXW_G17_TRANSLATE_PRIOR_REFUSED;
+-    if ((e = agxw_g17_admit_reference_render(&command)) != 0)
++    if ((e = agxw_g17_admit_reference_render(command)) != 0)
+         return e;
+-    if ((e = agxw_g17_validate_m5_reference_depth(&command, space)) != 0)
++    if ((e = agxw_g17_validate_m5_reference_depth(command, space)) != 0)
+         return AGXW_G17_TRANSLATE_DEPTH_REFUSED | e;
+     controls = *profile_controls; /* M5FirmwareMemory::reference_render_profile() */
+-    if ((e = agxw_g17_translate_render_command(&command, vertex_attachments, fragment_attachments,
+-                                               space, profile, &translated)) != 0)
++    if ((e = agxw_g17_translate_render_command(command, vertex_attachments, fragment_attachments,
++                                               space, profile, translated)) != 0)
+         return e;
+     /* Native single-layer M5 ZLS does not encode an array stride. */
+-    if (command.layers == 1u)
++    if (command->layers == 1u)
+     {
+         p->depth_stride = 0;
+         p->depth_aux_stride = 0;
+         p->stencil_stride = 0;
+         p->stencil_aux_stride = 0;
+     }
+-    if (command.samples > 1u)
++    if (command->samples > 1u)
+     {
+-        p->tib_blocks = (uint64_t)command.samples << 16;
++        p->tib_blocks = (uint64_t)command->samples << 16;
+         controls.fragment.resource_flags |= UINT64_C(1) << 32;
+         controls.fragment.ptc_max = 0xd6u;
+     }
+-    z16 = (command.zls_control & (UINT64_C(3) << 25)) == (UINT64_C(2) << 25);
++    z16 = (command->zls_control & (UINT64_C(3) << 25)) == (UINT64_C(2) << 25);
+     p->aux_fb_flags = UINT64_C(0x10c000) |
+-                      (uint64_t)(command.flags & RENDER_DBIAS_IS_INT) |
++                      (uint64_t)(command->flags & RENDER_DBIAS_IS_INT) |
+                       (z16 ? UINT64_C(0x40000) : 0u);
+     controls.store_pipeline_2 = p->store_pipeline;
+     controls.store_pipeline_2_bind = p->store_pipeline_bind;
+@@ -902,7 +903,8 @@ static uint32_t step_of(int e)
+     return AGXW_G17_TRANSLATE_STEP_COMMAND;
+ }
+ 
+-int agxw_g17_translate_render_detail(const uint8_t *payload, size_t bytes,
++int agxw_g17_translate_render_detail(struct agxw_g17_translate_workspace *ws,
++                                     const uint8_t *payload, size_t bytes,
+                                      const struct agxw_g17_attachment_list *vertex_attachments,
+                                      const struct agxw_g17_attachment_list *fragment_attachments,
+                                      const struct agxw_g17_translate_space *space,
+@@ -918,9 +920,10 @@ int agxw_g17_translate_render_detail(const uint8_t *payload, size_t bytes,
+     int e;
+ 
+     if (detail == NULL)
+-        return agxw_g17_translate_render(payload, bytes, vertex_attachments, fragment_attachments,
+-                                         space, profile, profile_controls, out_parameters,
+-                                         out_controls, usc_required);
++        return agxw_g17_translate_render_ws(ws, payload, bytes, vertex_attachments,
++                                            fragment_attachments, space, profile,
++                                            profile_controls, out_parameters, out_controls,
++                                            usc_required);
+     memset(detail, 0, sizeof(*detail));
+     if (space->covers != NULL)
+     {
+@@ -931,9 +934,9 @@ int agxw_g17_translate_render_detail(const uint8_t *payload, size_t bytes,
+         noted.covers = detail_covers;
+         space = &noted;
+     }
+-    e = agxw_g17_translate_render(payload, bytes, vertex_attachments, fragment_attachments, space,
+-                                  profile, profile_controls, out_parameters, out_controls,
+-                                  usc_required);
++    e = agxw_g17_translate_render_ws(ws, payload, bytes, vertex_attachments, fragment_attachments,
++                                     space, profile, profile_controls, out_parameters,
++                                     out_controls, usc_required);
+     detail->step = step_of(e);
+     return e;
+ }
+diff --git a/drivers/AppleAgxWddm/core/agxw_agx3_translate.h b/drivers/AppleAgxWddm/core/agxw_agx3_translate.h
+index 783de7ca..817aefb2 100644
+--- a/drivers/AppleAgxWddm/core/agxw_agx3_translate.h
++++ b/drivers/AppleAgxWddm/core/agxw_agx3_translate.h
+@@ -280,16 +280,44 @@ int agxw_g18_translate_render_command(const struct agxw_g17_render_command *comm
+  * reference profile (`profile`, `profile_controls`: graphics_job.rs
+  * triangle_parameters()), then the drm.rs:329-362 adjustments. Writes the
+  * parameters, controls and USC sizes passed to submit_application. Outputs
+- * may alias the profile; on refusal no output is written. */
+-int agxw_g17_translate_render(const uint8_t *payload, size_t bytes,
+-                              const struct agxw_g17_attachment_list *vertex_attachments,
+-                              const struct agxw_g17_attachment_list *fragment_attachments,
+-                              const struct agxw_g17_translate_space *space,
+-                              const struct agxw_g17_render_parameters *profile,
+-                              const struct agxw_g17_render_controls *profile_controls,
+-                              struct agxw_g17_render_parameters *out_parameters,
+-                              struct agxw_g17_render_controls *out_controls,
+-                              uint64_t usc_required[2]);
++ * may alias the profile; on refusal no output is written.
++ *
++ * `ws` holds the parsed and the translated command while this runs (about
++ * 1.5 KiB, too much for the kernel stack under the submit path). Its contents
++ * on entry do not matter; it must not overlap any other argument. */
++struct agxw_g17_translate_workspace
++{
++    struct agxw_g17_render_command command;
++    struct agxw_g17_translated_render translated;
++};
++int agxw_g17_translate_render_ws(struct agxw_g17_translate_workspace *ws,
++                                 const uint8_t *payload, size_t bytes,
++                                 const struct agxw_g17_attachment_list *vertex_attachments,
++                                 const struct agxw_g17_attachment_list *fragment_attachments,
++                                 const struct agxw_g17_translate_space *space,
++                                 const struct agxw_g17_render_parameters *profile,
++                                 const struct agxw_g17_render_controls *profile_controls,
++                                 struct agxw_g17_render_parameters *out_parameters,
++                                 struct agxw_g17_render_controls *out_controls,
++                                 uint64_t usc_required[2]);
++#if !defined(_KERNEL_MODE)
++/* Host tests only: the same with the workspace on the stack. */
++static inline int agxw_g17_translate_render(
++    const uint8_t *payload, size_t bytes,
++    const struct agxw_g17_attachment_list *vertex_attachments,
++    const struct agxw_g17_attachment_list *fragment_attachments,
++    const struct agxw_g17_translate_space *space,
++    const struct agxw_g17_render_parameters *profile,
++    const struct agxw_g17_render_controls *profile_controls,
++    struct agxw_g17_render_parameters *out_parameters,
++    struct agxw_g17_render_controls *out_controls, uint64_t usc_required[2])
++{
++    struct agxw_g17_translate_workspace ws;
++    return agxw_g17_translate_render_ws(&ws, payload, bytes, vertex_attachments,
++                                        fragment_attachments, space, profile, profile_controls,
++                                        out_parameters, out_controls, usc_required);
++}
++#endif
+ 
+ /* What agxw_g17_translate_render_detail can say about its run (0.19.18.0,
+  * FAILURE-MODES-refusal-evidence.md): the step whose check refused (DONE when
+@@ -343,7 +371,8 @@ int agxw_g17_render_plan_resources(const uint8_t *payload, size_t bytes,
+                                    uint64_t usc_capacity_bytes,
+                                    struct agxw_g17_render_resource_plan *out);
+ 
+-int agxw_g17_translate_render_detail(const uint8_t *payload, size_t bytes,
++int agxw_g17_translate_render_detail(struct agxw_g17_translate_workspace *ws,
++                                     const uint8_t *payload, size_t bytes,
+                                      const struct agxw_g17_attachment_list *vertex_attachments,
+                                      const struct agxw_g17_attachment_list *fragment_attachments,
+                                      const struct agxw_g17_translate_space *space,
+diff --git a/drivers/AppleAgxWddm/core/agxw_g18_job.c b/drivers/AppleAgxWddm/core/agxw_g18_job.c
+index 39adcf7b..7cd813e0 100644
+--- a/drivers/AppleAgxWddm/core/agxw_g18_job.c
++++ b/drivers/AppleAgxWddm/core/agxw_g18_job.c
+@@ -270,7 +270,10 @@ static struct ntasi_agx_uat_prot prot_gpu_rw(int read_only)
+     return (struct ntasi_agx_uat_prot){1, 2, read_only ? 0 : 1, 0, 2, 0, 1};
+ }
+ 
+-static int map_range(struct agxw_g17_job *job, struct agxw_kernel_uat_mapper *mapper, uint64_t va,
++/* Kept out of line: LLVM 22.1.8 inlines and unrolls every call otherwise, and
++ * map_compute_into_client_vm then needs a 0x1540-byte kernel stack frame. */
++static __attribute__((noinline)) int
++map_range(struct agxw_g17_job *job, struct agxw_kernel_uat_mapper *mapper, uint64_t va,
+                      uint64_t phys, uint64_t bytes, const struct ntasi_agx_uat_prot *prot)
+ {
+     uint64_t pages = (bytes + PAGE_BYTES - 1u) / PAGE_BYTES;
+diff --git a/drivers/AppleAgxWddm/core/agxw_g18_render.c b/drivers/AppleAgxWddm/core/agxw_g18_render.c
+index 9e805d6a..5331f9ab 100644
+--- a/drivers/AppleAgxWddm/core/agxw_g18_render.c
++++ b/drivers/AppleAgxWddm/core/agxw_g18_render.c
+@@ -260,7 +260,7 @@ int agxw_g18_build_ta_program(struct agxw_g18_render_workspace *ws,
+     m.deflake_2 += COMPACT_BIAS;
+     m.deflake_3 += COMPACT_BIAS;
+     fill_m5_controls(c, &mc);
+-    if (agxw_g17_build_ta_registers(&m, &mc, ws->common_ta) != 0)
++    if (agxw_g17_build_ta_registers_ws(&ws->m5, &m, &mc, ws->common_ta) != 0)
+         return AGXW_G18_RENDER_ERR_M5;
+ 
+     for (i = 0; i < AGXW_G17_TA_REGISTER_COUNT; i++) {
+@@ -422,7 +422,7 @@ int agxw_g18_build_fragment_programs(struct agxw_g18_render_workspace *ws,
+         return rc;
+ 
+     fill_m5_controls(c, &mc);
+-    if (agxw_g17_build_fragment_registers(p, &mc, ws->common_frag) != 0)
++    if (agxw_g17_build_fragment_registers_ws(&ws->m5, p, &mc, ws->common_frag) != 0)
+         return AGXW_G18_RENDER_ERR_M5;
+ 
+     for (i = 0; i < AGXW_G17_FRAGMENT_REGISTER_COUNT; i++) {
+diff --git a/drivers/AppleAgxWddm/core/agxw_g18_render.h b/drivers/AppleAgxWddm/core/agxw_g18_render.h
+index 5fb21649..715ce282 100644
+--- a/drivers/AppleAgxWddm/core/agxw_g18_render.h
++++ b/drivers/AppleAgxWddm/core/agxw_g18_render.h
+@@ -117,6 +117,7 @@ struct agxw_g18_program_ref {
+ };
+ 
+ struct agxw_g18_render_workspace {
++    struct agxw_g17_encode_workspace m5; /* working copies of the shared M5 builders */
+     struct agxw_g17_register_write common_ta[AGXW_G17_TA_REGISTER_COUNT];
+     struct agxw_g17_register_write common_frag[AGXW_G17_FRAGMENT_REGISTER_COUNT];
+     struct agxw_g17_register_write common_store[AGXW_G17_PARTIAL_STORE_REGISTER_COUNT];
+diff --git a/drivers/AppleAgxWddm/km/AppleAgxWddm.h b/drivers/AppleAgxWddm/km/AppleAgxWddm.h
+index 03c5137c..79385bdd 100644
+--- a/drivers/AppleAgxWddm/km/AppleAgxWddm.h
++++ b/drivers/AppleAgxWddm/km/AppleAgxWddm.h
+@@ -1260,6 +1260,8 @@ typedef struct _AGXW_G17_SOC_SLEEP {
+     volatile LONG Losses;   /* opened into a loss or a cold start */
+ } AGXW_G17_SOC_SLEEP;
+ 
++#define AGXW_CDM_WALK_CHUNK_BYTES 2048u
++#define AGXW_CDM_WALK_VISITED_COUNT 128u
+ typedef struct _AGXW_ADAPTER {
+     /* --- dxgkrnl linkage --- */
+     DEVICE_OBJECT *PhysicalDeviceObject;
+@@ -4569,6 +4571,11 @@ typedef struct _AGXW_ADAPTER {
+      * (DeviceLock, appended at tail; all earlier crash-forensics offsets frozen). */
+     ULONG NonPrimaryCpuVisibleWbShadowCount;
+     ULONG NonPrimaryCpuVisibleWcShadowCount;
++    /* AgxwSyncLinkedCdmStreamForGpuLocked's buffers (DeviceLock, held for the
++     * whole walk; appended at tail). 3 KiB, too much for the kernel stack under
++     * the submit path. The contents do not outlive one call. */
++    uint64_t CdmWalkVisited[AGXW_CDM_WALK_VISITED_COUNT];
++    uint8_t CdmWalkChunk[AGXW_CDM_WALK_CHUNK_BYTES];
+ } AGXW_ADAPTER, *PAGXW_ADAPTER;
+ 
+ /* AgxwLoadTunables runs with a provisional G14 identity. Resolve auto
+diff --git a/drivers/AppleAgxWddm/km/AppleAgxWddmMemoryCdd.c b/drivers/AppleAgxWddm/km/AppleAgxWddmMemoryCdd.c
+index 1c7855c5..9304a1ca 100644
+--- a/drivers/AppleAgxWddm/km/AppleAgxWddmMemoryCdd.c
++++ b/drivers/AppleAgxWddm/km/AppleAgxWddmMemoryCdd.c
+@@ -3652,7 +3652,6 @@ NTSTATUS AgxwSyncExplicitSubmitReadRangesForGpuLocked(
+     return STATUS_SUCCESS;
+ }
+ 
+-#define AGXW_CDM_WALK_CHUNK_BYTES 2048u
+ 
+ static BOOLEAN AgxwReadVmU32PhysicalLocked(
+     PAGXW_ADAPTER Adapter,
+@@ -3718,8 +3717,8 @@ NTSTATUS AgxwSyncLinkedCdmStreamForGpuLocked(
+     uint64_t len;
+     uint64_t va;
+     uint64_t chunk_end;
+-    uint64_t visited[128];
+-    uint8_t chunk_buf[AGXW_CDM_WALK_CHUNK_BYTES];
++    uint64_t *visited;
++    uint8_t *chunk_buf;
+     uint32_t links = 0u;
+     uint32_t steps;
+     uint64_t cached_page_va = UINT64_MAX;
+@@ -3736,6 +3735,8 @@ NTSTATUS AgxwSyncLinkedCdmStreamForGpuLocked(
+         Adapter->NonPrimaryCpuVisibleShadowCount == 0u ||
+         KeGetCurrentIrql() != PASSIVE_LEVEL)
+         return STATUS_SUCCESS;
++    visited = Adapter->CdmWalkVisited;
++    chunk_buf = Adapter->CdmWalkChunk;
+     len = EndVa - BaseVa;
+     if (len > UINT64_C(0x100000))
+         len = UINT64_C(0x100000);
+@@ -3788,7 +3789,7 @@ NTSTATUS AgxwSyncLinkedCdmStreamForGpuLocked(
+             uint64_t target;
+             BOOLEAN seen = FALSE;
+             BOOLEAN with_return = ((w0 >> 28u) & 1u) != 0u;
+-            if (va + 8u > chunk_end || (w0 & 0x0fff0000u) != 0u || links >= 127u)
++            if (va + 8u > chunk_end || (w0 & 0x0fff0000u) != 0u || links >= AGXW_CDM_WALK_VISITED_COUNT - 1u)
+                 break;
+             if (!AgxwReadVmU32PhysicalLocked(Adapter, VmId, &walk_cache,
+                                              &cached_page_va, &cached_page_pa,
+diff --git a/drivers/AppleAgxWddm/km/AppleAgxWddmSubmit.c b/drivers/AppleAgxWddm/km/AppleAgxWddmSubmit.c
+index 1ddb99e8..73bf175c 100644
+--- a/drivers/AppleAgxWddm/km/AppleAgxWddmSubmit.c
++++ b/drivers/AppleAgxWddm/km/AppleAgxWddmSubmit.c
+@@ -1022,7 +1022,9 @@ static BOOLEAN AgxwSubmitIsOrderedPacket(
+            private_data->version == AGXW_SUBMIT_PRIVATE_VERSION_V6;
+ }
+ 
+-static NTSTATUS AgxwSubmitFenceDependencyResolveContext(
++/* Out of line for the same reason as AgxwSubmitFenceDependencyEvaluate below:
++ * G14 only, with a 488-byte context view. */
++static __declspec(noinline) NTSTATUS AgxwSubmitFenceDependencyResolveContext(
+     PAGXW_ADAPTER Adapter,
+     const DXGKARG_SUBMITCOMMANDVIRTUAL *Submit,
+     PAGXW_CONTEXT *Context)
+@@ -1082,7 +1084,10 @@ static int AgxwSubmitFenceDependencyRead(
+                &failure_va) == AGXW_DMA_COPY_OK ? 0 : -1;
+ }
+ 
+-static int AgxwSubmitFenceDependencyEvaluate(
++/* Out of line: only the G14 ordering path runs it, and its 488-byte context
++ * view would otherwise sit in AgxwSubmitCommandVirtualAdmitted's frame under
++ * the whole AGX3 submit chain (tests/check-linked-kernel-stack.py). */
++static __declspec(noinline) int AgxwSubmitFenceDependencyEvaluate(
+     PAGXW_ADAPTER Adapter,
+     const DXGKARG_SUBMITCOMMANDVIRTUAL *Submit)
+ {
+diff --git a/drivers/AppleAgxWddm/km/AppleAgxWddmUnifiedRender.c b/drivers/AppleAgxWddm/km/AppleAgxWddmUnifiedRender.c
+index c02d2da1..aab681ca 100644
+--- a/drivers/AppleAgxWddm/km/AppleAgxWddmUnifiedRender.c
++++ b/drivers/AppleAgxWddm/km/AppleAgxWddmUnifiedRender.c
+@@ -6918,26 +6918,14 @@ typedef struct _AGXW_G17R_HALT_SNAPSHOT {
+ 
+ static volatile const AGXW_G17R_HALT_SNAPSHOT *g_AgxwLastHaltSnapPtr;
+ 
+-static VOID AgxwG17rHaltLocked(AGXW_G17R_STATE *St, LONG Result, ULONG Tag)
++/* The GPU would not switch off: record the evidence and stop. Out of line so
++ * that the 2.6 KiB record is on the stack only here, not while the power-off
++ * below runs. It stays on the crashing thread's stack (small minidumps). */
++static __declspec(noinline) VOID
++AgxwG17rHaltBugCheckLocked(AGXW_G17R_STATE *St, LONG Result, ULONG Tag, ULONG step, ULONG64 last)
+ {
+-    ULONG step = 0u;
+-    ULONG64 last = 0u;
+-    NTSTATUS status;
+     AGXW_G17R_HALT_SNAPSHOT snap;
+ 
+-    if (InterlockedCompareExchange(&St->Adapter->G17GpuOff, 0, 0) != 0)
+-        return;
+-    if (St->Boot == NULL || !St->Boot->attempted || St->Boot->trace.cpu_started_mask == 0u)
+-        return;
+-    if (!St->Boot->faulted)
+-        agxw_g17_boot_fault(St->Boot,
+-                            Result < 0 && Result >= -64 ? (int)Result : AGXW_G17_JOB_ERR_STATE,
+-                            ((uint64_t)Tag << 32) | (ULONG)Result);
+-    status = AgxwG17SessionGpuOffLocked(St->Adapter, &step, &last);
+-    AgxwG17rRecord(St, AGXW_G17_DDI_SERVICE, AGXW_G17_REASON_LOST, status, step,
+-                   NT_SUCCESS(status) ? ((ULONGLONG)Tag << 32) | (ULONG)Result : last);
+-    if (NT_SUCCESS(status))
+-        return;
+     /* Preserve full firmware/job fault evidence on the crashing thread's stack
+      * so Windows small minidumps always capture the exact recovery record. */
+     RtlZeroMemory(&snap, sizeof(snap));
+@@ -7088,6 +7076,28 @@ static VOID AgxwG17rHaltLocked(AGXW_G17R_STATE *St, LONG Result, ULONG Tag)
+                  (ULONG_PTR)last);
+ }
+ 
++static VOID AgxwG17rHaltLocked(AGXW_G17R_STATE *St, LONG Result, ULONG Tag)
++{
++    ULONG step = 0u;
++    ULONG64 last = 0u;
++    NTSTATUS status;
++
++    if (InterlockedCompareExchange(&St->Adapter->G17GpuOff, 0, 0) != 0)
++        return;
++    if (St->Boot == NULL || !St->Boot->attempted || St->Boot->trace.cpu_started_mask == 0u)
++        return;
++    if (!St->Boot->faulted)
++        agxw_g17_boot_fault(St->Boot,
++                            Result < 0 && Result >= -64 ? (int)Result : AGXW_G17_JOB_ERR_STATE,
++                            ((uint64_t)Tag << 32) | (ULONG)Result);
++    status = AgxwG17SessionGpuOffLocked(St->Adapter, &step, &last);
++    AgxwG17rRecord(St, AGXW_G17_DDI_SERVICE, AGXW_G17_REASON_LOST, status, step,
++                   NT_SUCCESS(status) ? ((ULONGLONG)Tag << 32) | (ULONG)Result : last);
++    if (NT_SUCCESS(status))
++        return;
++    AgxwG17rHaltBugCheckLocked(St, Result, Tag, step, last);
++}
++
+ /* After a loss: nothing still queued or running is ever reported, except the
+  * fence the failure belongs to (already FAULTED). Every pending queue is
+  * emptied the same way, live and retained. Boot 2: only once the GPU is off

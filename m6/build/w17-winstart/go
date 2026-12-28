@@ -1,0 +1,2 @@
+#!/bin/bash
+exec bash "/Volumes/WinStart - Data/Users/Shared/w17/part-b.sh" </dev/tty

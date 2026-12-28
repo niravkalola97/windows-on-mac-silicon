@@ -1,0 +1,107 @@
+diff --git a/drivers/AppleNvme/AppleNvmeScsiPolicyCore.c b/drivers/AppleNvme/AppleNvmeScsiPolicyCore.c
+index 4570efdb..65536fca 100644
+--- a/drivers/AppleNvme/AppleNvmeScsiPolicyCore.c
++++ b/drivers/AppleNvme/AppleNvmeScsiPolicyCore.c
+@@ -171,7 +171,7 @@ ntasi_apple_nvme_scsi_policy_io_allowed(
+     uint32_t i;
+ 
+     if (policy == NULL)
+-        return true;
++        return !is_write;
+     if (block_count == 0)
+         return true;
+     if (lba > UINT64_MAX - (uint64_t)(block_count - 1u))
+@@ -181,8 +181,7 @@ ntasi_apple_nvme_scsi_policy_io_allowed(
+     if (is_write) {
+         if (policy->read_only)
+             return false;
+-        if (policy->write_range_count == 0)
+-            return true;
++        /* No write_ranges: every block may belong to macOS, so none is written. */
+         for (i = 0; i < policy->write_range_count; i++) {
+             if (lba >= policy->write_ranges[i].first_lba &&
+                 end_lba <= policy->write_ranges[i].last_lba)
+@@ -232,7 +231,8 @@ uint8_t
+ ntasi_apple_nvme_scsi_device_specific(
+     const struct ntasi_apple_nvme_scsi_policy *policy)
+ {
+-    return policy != NULL && policy->read_only ? 0x80u : 0u;
++    return policy == NULL || policy->read_only ||
++           policy->write_range_count == 0u ? 0x80u : 0u;
+ }
+ 
+ uint8_t
+diff --git a/drivers/AppleNvme/tests/AppleNvmeScsiPolicyCoreTests.c b/drivers/AppleNvme/tests/AppleNvmeScsiPolicyCoreTests.c
+index df50860b..950c999b 100644
+--- a/drivers/AppleNvme/tests/AppleNvmeScsiPolicyCoreTests.c
++++ b/drivers/AppleNvme/tests/AppleNvmeScsiPolicyCoreTests.c
+@@ -156,9 +156,8 @@ test_range_fence(void)
+ 
+     check(ntasi_apple_nvme_scsi_policy_init(&policy, NULL, false) ==
+               NTASI_APPLE_NVME_POLICY_OK &&
+-              ntasi_apple_nvme_scsi_policy_io_allowed(&policy, true, 5u, 8u, total) &&
+               ntasi_apple_nvme_scsi_policy_io_allowed(&policy, false, 999990u, 10u, total),
+-          "no ranges leaves all I/O allowed");
++          "no ranges leaves all reads allowed");
+ 
+     check(ntasi_apple_nvme_scsi_policy_init(
+               &policy, "write_ranges=1000-1999,5000-5999;read_ranges=1000-1999", false) ==
+@@ -224,9 +223,58 @@ test_queue_depth_argument(void)
+           "qd= is read in any position next to the other tokens");
+ }
+ 
++/* Without write_ranges the driver does not know which part of the SSD is
++ * Windows' own, so it must not write anywhere: the rest is macOS. */
++static void
++test_no_write_range_refuses_writes(void)
++{
++    static const char *const unlimited[] = {
++        NULL, "", "profile=modern;sart=4", "profile=modern;sart=4;hiber=1",
++        "read_ranges=1000-1999", "xwrite_ranges=0-999999",
++    };
++    static const uint64_t lbas[] = { 0u, 6u, 140806u, 500000u, 999999u };
++    struct ntasi_apple_nvme_scsi_policy policy;
++    const uint64_t total = 1000000u;
++
++    for (size_t i = 0; i < sizeof(unlimited) / sizeof(unlimited[0]); ++i) {
++        const char *name = unlimited[i] != NULL ? unlimited[i] : "(null)";
++
++        check(ntasi_apple_nvme_scsi_policy_init(&policy, unlimited[i], false) ==
++                  NTASI_APPLE_NVME_POLICY_OK, name);
++        for (size_t j = 0; j < sizeof(lbas) / sizeof(lbas[0]); ++j)
++            check(!ntasi_apple_nvme_scsi_policy_io_allowed(
++                      &policy, true, lbas[j], 1u, total), name);
++    }
++    check(!ntasi_apple_nvme_scsi_policy_io_allowed(NULL, true, 5u, 1u, total),
++          "no policy refuses writes");
++    check(ntasi_apple_nvme_scsi_policy_io_allowed(NULL, false, 5u, 1u, total),
++          "no policy still allows reads");
++}
++
++static void
++test_no_write_range_reports_write_protected(void)
++{
++    struct ntasi_apple_nvme_scsi_policy policy;
++
++    check(ntasi_apple_nvme_scsi_policy_init(
++              &policy, "profile=modern;sart=4", false) ==
++              NTASI_APPLE_NVME_POLICY_OK &&
++              ntasi_apple_nvme_scsi_device_specific(&policy) == 0x80u,
++          "a disk without write_ranges reports write protection");
++    check(ntasi_apple_nvme_scsi_policy_init(
++              &policy, "profile=modern;sart=4;write_ranges=1000-1999", false) ==
++              NTASI_APPLE_NVME_POLICY_OK &&
++              ntasi_apple_nvme_scsi_device_specific(&policy) == 0u,
++          "a disk with write_ranges reports writable");
++    check(ntasi_apple_nvme_scsi_device_specific(NULL) == 0x80u,
++          "no policy reports write protection");
++}
++
+ int
+ main(void)
+ {
++    test_no_write_range_refuses_writes();
++    test_no_write_range_reports_write_protected();
+     test_queue_depth_argument();
+     test_parse();
+     test_actions();

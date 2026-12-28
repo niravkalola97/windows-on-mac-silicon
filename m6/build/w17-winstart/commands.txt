@@ -1,0 +1,22 @@
+
+THE FOUR COMMANDS ARE A BACKUP. LOOK AT THE LAST LINE FIRST.
+
+1. LOOK ONLY. Must say: one true recoveryOS, and: Paired
+
+bputil -d -v 60ABEC72-E501-418F-8F1E-5CD5B2273747
+
+2. LOWER SECURITY, WINSTART ONLY. Asks for the WinStart password
+
+bputil -nc -v 60ABEC72-E501-418F-8F1E-5CD5B2273747
+
+3. CHECK ONLY. Must end with: All checks passed
+
+bash enroll-stage1.sh --check --no-rollback --compress --group 60ABEC72-E501-418F-8F1E-5CD5B2273747 WinStart aura-boot-padded.macho 6e5f1fb11aa318e3aef877c18ef9477a
+
+4. ADD OUR FILE. Type yes, then the password. Must end with: DONE
+
+bash enroll-stage1.sh --no-rollback --compress --group 60ABEC72-E501-418F-8F1E-5CD5B2273747 WinStart aura-boot-padded.macho 6e5f1fb11aa318e3aef877c18ef9477a
+
+TYPE THIS NEXT. IT RUNS ALL FOUR AND CHECKS EACH RESULT:
+
+    bash part-b.sh

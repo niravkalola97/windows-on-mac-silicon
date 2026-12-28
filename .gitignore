@@ -1,0 +1,27 @@
+.DS_Store
+__pycache__/
+# never upload
+m6/signing/private/
+*.pem
+*.key
+restore-test/
+# other projects' source, Microsoft files and built files
+m6/aura/
+m6/Glass/
+m6/mu/
+m6/downloads/
+m6/workspace/
+m6/venv/
+m6/helper/src/
+m6/helper/toolchains/
+m6/helper/dl/
+windows-on-m1/
+*.macho
+*.fd
+*.img
+*.iso
+*.bin
+*.sys
+*.dll
+*.exe
+*.nupkg

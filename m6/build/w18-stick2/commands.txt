@@ -1,0 +1,18 @@
+
+THESE THREE COMMANDS ARE A BACKUP. LOOK AT THE LAST LINE FIRST.
+
+1. LOOK ONLY. Must say: one true recoveryOS, and: Paired
+
+bputil -d -v 60ABEC72-E501-418F-8F1E-5CD5B2273747
+
+2. CHECK ONLY. Must end with: All checks passed
+
+bash enroll-stage1.sh --check --keep ../w17/aura-boot-padded.macho 6e5f1fb11aa318e3aef877c18ef9477a --compress --group 60ABEC72-E501-418F-8F1E-5CD5B2273747 WinStart aura-stick-padded.macho a0932bbeda3cc3a27bb4a5a577c98477
+
+3. PUT THE NEW FILE IN PLACE. Type yes, then the rest. Must end with: DONE
+
+bash enroll-stage1.sh --keep ../w17/aura-boot-padded.macho 6e5f1fb11aa318e3aef877c18ef9477a --compress --group 60ABEC72-E501-418F-8F1E-5CD5B2273747 WinStart aura-stick-padded.macho a0932bbeda3cc3a27bb4a5a577c98477
+
+TYPE THIS NEXT. IT RUNS ALL THREE AND CHECKS EACH RESULT:
+
+    bash visit.sh

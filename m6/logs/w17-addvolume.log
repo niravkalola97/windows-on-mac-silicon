@@ -1,0 +1,9 @@
+Will export new APFS Volume "WinStart" from APFS Container Reference disk3
+Started APFS operation on disk3
+Preparing to add APFS Volume to APFS Container disk3
+Creating APFS Volume
+Created new APFS Volume disk3s7
+Mounting APFS Volume
+Setting volume permissions
+Disk from APFS operation: disk3s7
+Finished APFS operation on disk3

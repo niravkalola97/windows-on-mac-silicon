@@ -1,0 +1,128 @@
+Sun Dec 27 14:08:34 IST 2026
+## partitions
+/dev/disk0 (internal, physical):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:      GUID_partition_scheme                        *1.0 TB     disk0
+   1:             Apple_APFS_ISC Container disk1         576.7 MB   disk0s1
+   2:                 Apple_APFS Container disk3         994.6 GB   disk0s2
+   3:        Apple_APFS_Recovery Container disk2         5.4 GB     disk0s3
+
+/dev/disk3 (synthesized):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:      APFS Container Scheme -                      +994.6 GB   disk3
+                                 Physical Store disk0s2
+   1:                APFS Volume Macintosh HD            13.8 GB    disk3s1
+   2:              APFS Snapshot com.apple.os.update-... 13.8 GB    disk3s1s1
+   3:                APFS Volume Preboot                 10.3 GB    disk3s2
+   4:                APFS Volume Recovery                2.0 GB     disk3s3
+   5:                APFS Volume Data                    842.5 GB   disk3s5
+   6:                APFS Volume VM                      10.7 GB    disk3s6
+   7:                APFS Volume WinStart                798.7 KB   disk3s7
+
+## volumes
+|
++-- Container disk3 AD14EDD6-BF3F-4EDB-9B06-8535D7BF4593
+    ====================================================
+    APFS Container Reference:     disk3
+    Size (Capacity Ceiling):      994610155520 B (994.6 GB)
+    Capacity In Use By Volumes:   879677591552 B (879.7 GB) (88.4% used)
+    Capacity Not Allocated:       114932563968 B (114.9 GB) (11.6% free)
+    |
+    +-< Physical Store disk0s2 80A7A574-B8EE-4358-9BB3-2FCEA4D5CA2F
+    |   -----------------------------------------------------------
+    |   APFS Physical Store Disk:   disk0s2
+    |   Size:                       994610155520 B (994.6 GB)
+    |
+    +-> Volume disk3s1 847AB4D6-A1C2-4160-B08F-D8FCF13CD0CD
+    |   ---------------------------------------------------
+    |   APFS Volume Disk (Role):   disk3s1 (System)
+    |   Name:                      Macintosh HD (Case-insensitive)
+    |   Mount Point:               Not Mounted
+    |   Capacity Consumed:         13837447168 B (13.8 GB)
+    |   Sealed:                    Yes
+    |   FileVault:                 Yes (Unlocked)
+    |   Encrypted:                 No
+    |   |
+    |   Snapshot:                  3065E44F-9F58-4E1E-B74B-5DA556BFBEB7
+    |   Snapshot Disk:             disk3s1s1
+    |   Snapshot Mount Point:      /
+    |   Snapshot Sealed:           Yes
+    |
+    +-> Volume disk3s2 E8DF28B2-C827-465F-A15C-A4C510670695
+    |   ---------------------------------------------------
+    |   APFS Volume Disk (Role):   disk3s2 (Preboot)
+    |   Name:                      Preboot (Case-insensitive)
+    |   Mount Point:               /System/Volumes/Preboot
+    |   Capacity Consumed:         10298617856 B (10.3 GB)
+    |   Sealed:                    No
+    |   FileVault:                 No
+    |
+    +-> Volume disk3s3 D16CC081-1412-4967-9835-2BC90047DCD3
+    |   ---------------------------------------------------
+    |   APFS Volume Disk (Role):   disk3s3 (Recovery)
+    |   Name:                      Recovery (Case-insensitive)
+    |   Mount Point:               /Volumes/Recovery
+    |   Capacity Consumed:         2004852736 B (2.0 GB)
+    |   Sealed:                    No
+    |   FileVault:                 No
+    |
+    +-> Volume disk3s5 8CA63485-7D96-409D-B339-5805256841D2
+    |   ---------------------------------------------------
+    |   APFS Volume Disk (Role):   disk3s5 (Data)
+    |   Name:                      Data (Case-insensitive)
+    |   Mount Point:               /System/Volumes/Data
+    |   Capacity Consumed:         842510127104 B (842.5 GB)
+    |   Sealed:                    No
+    |   FileVault:                 Yes (Unlocked)
+    |
+    +-> Volume disk3s6 B2DCEA2C-2FBE-43C8-8550-DB44DD275400
+    |   ---------------------------------------------------
+    |   APFS Volume Disk (Role):   disk3s6 (VM)
+    |   Name:                      VM (Case-insensitive)
+    |   Mount Point:               /System/Volumes/VM
+    |   Capacity Consumed:         10737471488 B (10.7 GB)
+    |   Sealed:                    No
+    |   FileVault:                 No
+    |
+    +-> Volume disk3s7 60ABEC72-E501-418F-8F1E-5CD5B2273747
+        ---------------------------------------------------
+        APFS Volume Disk (Role):   disk3s7 (No specific role)
+        Name:                      WinStart (Case-insensitive)
+        Mount Point:               /Volumes/WinStart
+        Capacity Consumed:         798720 B (798.7 KB)
+        Sealed:                    No
+        FileVault:                 No (Encrypted at rest)
+## groups
+|
++-- Container disk3 AD14EDD6-BF3F-4EDB-9B06-8535D7BF4593
+    |
+    +-> Volume Group 8CA63485-7D96-409D-B339-5805256841D2
+        =================================================
+        APFS Volume Disk (Role):   disk3s1 (System)
+        Name:                      Macintosh HD
+        Volume UUID:               847AB4D6-A1C2-4160-B08F-D8FCF13CD0CD
+        Capacity Consumed:         13837447168 B (13.8 GB)
+        -------------------------------------------------
+        APFS Volume Disk (Role):   disk3s5 (Data)
+        Name:                      Data
+        Volume UUID:               8CA63485-7D96-409D-B339-5805256841D2
+        Capacity Consumed:         842510131200 B (842.5 GB)
+## security
+Controller:
+
+      Model Identifier: Mac18,1
+      Firmware Version: mBoot-20457.61.4
+      Boot UUID: 0EAD3227-D182-4F2E-9929-88190996F685
+      Boot Policy:  
+        Secure Boot: Full Security
+        System Integrity Protection: Enabled
+        Signed System Volume: Enabled
+        Kernel CTRR: Enabled
+        Boot Arguments Filtering: Enabled
+        Allow All Kernel Extensions: No
+        User Approved Privileged MDM Operations: No
+        DEP Approved Privileged MDM Operations: No
+
+System Integrity Protection status: enabled.
+FileVault is On.
+/dev/disk3s1

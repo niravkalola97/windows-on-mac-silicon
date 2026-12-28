@@ -1,0 +1,58 @@
+Sun Dec 27 22:05:56 IST 2026
+startup disk /dev/disk3s1
+/dev/disk0 (internal, physical):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:      GUID_partition_scheme                        *1.0 TB     disk0
+   1:             Apple_APFS_ISC Container disk1         576.7 MB   disk0s1
+   2:                 Apple_APFS Container disk3         994.6 GB   disk0s2
+   3:        Apple_APFS_Recovery Container disk2         5.4 GB     disk0s3
+
+/dev/disk3 (synthesized):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:      APFS Container Scheme -                      +994.6 GB   disk3
+                                 Physical Store disk0s2
+   1:                APFS Volume Macintosh HD            13.8 GB    disk3s1
+   2:              APFS Snapshot com.apple.os.update-... 13.8 GB    disk3s1s1
+   3:                APFS Volume Preboot                 20.6 GB    disk3s2
+   4:                APFS Volume Recovery                4.6 GB     disk3s3
+   5:                APFS Volume Data                    865.4 GB   disk3s5
+   6:                APFS Volume VM                      2.1 GB     disk3s6
+   7:                APFS Volume WinStart - Data         11.2 GB    disk3s7
+   8:                APFS Volume WinStart                13.8 GB    disk3s8
+
+Controller:
+
+      Model Identifier: Mac18,1
+      Firmware Version: mBoot-20457.61.4
+      Boot UUID: FE1228CD-36B9-48A8-A810-C0204F430A40
+      Boot Policy:  
+        Secure Boot: Full Security
+        System Integrity Protection: Enabled
+        Signed System Volume: Enabled
+        Kernel CTRR: Enabled
+        Boot Arguments Filtering: Enabled
+        Allow All Kernel Extensions: No
+        User Approved Privileged MDM Operations: No
+        DEP Approved Privileged MDM Operations: No
+
+FileVault is On.
+/System/Volumes/iSCPreboot/3D3287DE-280D-4619-AAAB-D97469CA9C71/LocalPolicy:
+total 8
+drwxrwxrwx  3 root  wheel    96 Nov 12 19:57:54 2026 .
+drwxrwxrwx  3 root  wheel    96 Oct  9 18:40:07 2026 ..
+-rw-r--r--  1 root  wheel  3090 Nov 12 19:44:40 2026 456C65049DD0FC07ABF1DF136AE40B2177BC461972495F30C1D5894B1081B73BF9373002C6D996967AA1B657E25C4F52.recovery.img4
+
+/System/Volumes/iSCPreboot/60ABEC72-E501-418F-8F1E-5CD5B2273747/LocalPolicy:
+total 24
+drwxr-xr-x  5 root  wheel   160 Dec 27 21:57:18 2026 .
+drwxr-xr-x  3 root  wheel    96 Dec 27 20:46:03 2026 ..
+-rw-r--r--  1 root  wheel  2686 Dec 27 21:57:16 2026 01E82B644605EDA7B91F7428F0A477AF8AAF0EBA69EB17AB4A420E016F825E8561A7781E3E00F3326F505DC0942A97FB.fuos.im4m
+-rw-r--r--  1 root  wheel  3024 Dec 27 21:57:16 2026 01E82B644605EDA7B91F7428F0A477AF8AAF0EBA69EB17AB4A420E016F825E8561A7781E3E00F3326F505DC0942A97FB.img4
+-rw-r--r--  1 root  wheel  2822 Dec 27 21:57:16 2026 01E82B644605EDA7B91F7428F0A477AF8AAF0EBA69EB17AB4A420E016F825E8561A7781E3E00F3326F505DC0942A97FB.recovery.img4
+
+/System/Volumes/iSCPreboot/8CA63485-7D96-409D-B339-5805256841D2/LocalPolicy:
+total 16
+drwxrwxrwx  4 root  wheel   128 Dec 27 21:57:18 2026 .
+drwxrwxrwx  3 root  wheel    96 Oct  9 18:39:45 2026 ..
+-rw-r--r--  1 root  wheel  2887 Dec 27 21:57:17 2026 01E82B644605EDA7B91F7428F0A477AF8AAF0EBA69EB17AB4A420E016F825E8561A7781E3E00F3326F505DC0942A97FB.img4
+-rw-r--r--  1 root  wheel  2803 Dec 27 21:57:17 2026 01E82B644605EDA7B91F7428F0A477AF8AAF0EBA69EB17AB4A420E016F825E8561A7781E3E00F3326F505DC0942A97FB.recovery.img4

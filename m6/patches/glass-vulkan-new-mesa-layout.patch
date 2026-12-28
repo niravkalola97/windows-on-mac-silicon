@@ -1,0 +1,177 @@
+diff --git a/gpu/honeykrisp-port/build-windows.sh b/gpu/honeykrisp-port/build-windows.sh
+index 981834b8..bf5b98d9 100755
+--- a/gpu/honeykrisp-port/build-windows.sh
++++ b/gpu/honeykrisp-port/build-windows.sh
+@@ -163,20 +163,30 @@ winpthread=$toolchains/llvm-mingw/$triple/lib/libwinpthread.a
+ kmd=$project_dir/drivers/AppleAgxGpu
+ 
+ actual_pin=$(git -C "$mesa_source" rev-parse HEAD)
++# The public unified-windows Mesa moved src/asahi to src/aurora, renamed the
++# driver option and its DLL, and carries the Windows backend itself.
++agx_src=src/asahi
++vulkan_driver=asahi
++built_dll=vulkan_asahi.dll
++if [[ -f $mesa_source/src/aurora/lib/agx_device_d3dkmt.c ]]; then
++    agx_src=src/aurora
++    vulkan_driver=aurora
++    built_dll=vulkan_aurora.dll
++fi
+ source_mode=patch-stack
+ mesa_base=$mesa_pin
+ mesa_base_name="upstream pin (G13/G14)"
+ if [[ $actual_pin != $mesa_pin ]]; then
+     if [[ $winsys != d3dkmt || $render_ab != current ]] ||
+        ! git -C "$mesa_source" ls-files --error-unmatch \
+-           src/asahi/lib/agx_device_d3dkmt.c >/dev/null 2>&1; then
++           $agx_src/lib/agx_device_d3dkmt.c >/dev/null 2>&1; then
+         print -u2 "Mesa source is $actual_pin; required upstream pin is $mesa_pin or an Aurora D3DKMT branch based on it or on the J813 base $mesa_j813_base"
+         exit 2
+     fi
+     if git -C "$mesa_source" merge-base --is-ancestor "$mesa_pin" HEAD 2>/dev/null; then
+         mesa_base=$mesa_pin
+     elif git -C "$mesa_source" merge-base --is-ancestor "$mesa_j813_base" HEAD 2>/dev/null ||
+-         [[ -f "$mesa_source/src/asahi/clc/meson.build" ]]; then
++         [[ -f "$mesa_source/$agx_src/clc/meson.build" ]]; then
+         mesa_base=$mesa_j813_base
+         mesa_base_name="J813 G17 Linux Mesa"
+     else
+@@ -652,14 +662,18 @@ fi
+ # property and the exact image-format rule here so a Mesa update cannot change
+ # that cross-layer contract silently.
+ for source in \
+-    "$scratch/src/asahi/vulkan/hk_physical_device.c" \
+-    "$scratch/src/asahi/vulkan/hk_image.c"; do
++    "$scratch/$agx_src/vulkan/hk_physical_device.c" \
++    "$scratch/$agx_src/vulkan/hk_image.c"; do
+     rg -U -q 'VK_SAMPLE_COUNT_1_BIT[[:space:]]*\|[[:space:]]*VK_SAMPLE_COUNT_2_BIT[[:space:]]*\|[[:space:]]*VK_SAMPLE_COUNT_4_BIT' \
+         "$source" || {
+         print -u2 "Honeykrisp MSAA mask changed in $source; update Triton contract"
+         exit 3
+     }
+ done
++# These three describe the patch stack and the older branches. The renamed tree
++# has its own libagx include paths and no AGXKMD node; Mesa's configure step
++# refuses a Windows build without the contract property there.
++if [[ $agx_src == src/asahi ]]; then
+ # The J813 base carries the same fix upstream, spelled relative to libagx/.
+ rg -Fq -e "join_paths(meson.project_source_root(), 'src/asahi')" \
+     -e "join_paths(meson.current_source_dir(), '../')" \
+@@ -678,37 +692,38 @@ rg -Fq 'path = "\\\\.\\AGXKMD";' \
+     print -u2 "Honeykrisp AGXKMD device path was not applied"
+     exit 3
+ }
++fi
+ # Assert which backend this tree will actually reach at runtime, not just
+ # which patches were applied.  The AGXKMD literal survives patch 0014 (it
+ # becomes the NTAGX_DEVICE_PATH opt-in), so it cannot distinguish the two
+ # configurations on its own.
+ if [[ $winsys == d3dkmt ]]; then
+     rg -Fq 'agx_d3dkmt_enumerate_adapters' \
+-        "$scratch/src/asahi/vulkan/hk_physical_device_win.c" || {
++        "$scratch/$agx_src/vulkan/hk_physical_device_win.c" || {
+         print -u2 "0014 applied but enumeration is not D3DKMT-shaped"
+         exit 3
+     }
+     rg -Fq '.KHR_external_memory_win32 = true' \
+-        "$scratch/src/asahi/vulkan/hk_physical_device.c" || {
++        "$scratch/$agx_src/vulkan/hk_physical_device.c" || {
+         print -u2 "D3DKMT build does not advertise Win32 external memory"
+         exit 3
+     }
+     rg -Fq 'agx_d3dkmt_bo_import_external' \
+-        "$scratch/src/asahi/vulkan/hk_device_memory.c" || {
++        "$scratch/$agx_src/vulkan/hk_device_memory.c" || {
+         print -u2 "D3DKMT build is missing resource-backed external import"
+         exit 3
+     }
+     rg -Fq 'properties.deviceLUIDValid = true' \
+-        "$scratch/src/asahi/vulkan/hk_physical_device.c" || {
++        "$scratch/$agx_src/vulkan/hk_physical_device.c" || {
+         print -u2 "D3DKMT build does not publish its adapter LUID"
+         exit 3
+     }
+ else
+-    if rg -Fq 'agx_d3dkmt' "$scratch/src/asahi/vulkan/hk_physical_device_win.c"; then
++    if rg -Fq 'agx_d3dkmt' "$scratch/$agx_src/vulkan/hk_physical_device_win.c"; then
+         print -u2 "agxkmd build unexpectedly contains D3DKMT enumeration"
+         exit 3
+     fi
+-    rg -Fq 'if (!path)' "$scratch/src/asahi/vulkan/hk_physical_device_win.c" || {
++    rg -Fq 'if (!path)' "$scratch/$agx_src/vulkan/hk_physical_device_win.c" || {
+         print -u2 "agxkmd build does not default to the AGXKMD node"
+         exit 3
+     }
+@@ -823,7 +838,7 @@ configure_mesa() {
+         -Ddebug=true \
+         -Dzlib:default_library=static \
+         -Db_ndebug=true \
+-        -Dvulkan-drivers=asahi -Dgallium-drivers= -Dplatforms=windows \
++        -Dvulkan-drivers=$vulkan_driver -Dgallium-drivers= -Dplatforms=windows \
+         -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dopengl=false \
+         -Dgles1=disabled -Dgles2=disabled -Dshared-glapi=disabled \
+         -Dllvm=disabled -Dshared-llvm=disabled -Dzstd=disabled -Dvalgrind=disabled \
+@@ -875,7 +890,7 @@ until configure_mesa; do
+ done
+ "$ninja" -C "$build_dir"
+ 
+-dll=$build_dir/src/asahi/vulkan/vulkan_asahi.dll
++dll=$build_dir/$agx_src/vulkan/$built_dll
+ [[ -f $dll ]] || { print -u2 "missing Honeykrisp artifact: $dll"; exit 3; }
+ 
+ out=$build_root/$out_component/$target
+diff --git a/gpu/honeykrisp-port/tests/run-host-tests.sh b/gpu/honeykrisp-port/tests/run-host-tests.sh
+index 51b33c9c..690bdb8a 100755
+--- a/gpu/honeykrisp-port/tests/run-host-tests.sh
++++ b/gpu/honeykrisp-port/tests/run-host-tests.sh
+@@ -30,8 +30,11 @@ if [ ! -d "$MESA_SOURCE" ]; then
+     exit 2
+ fi
+ mesa_source=$(CDPATH= cd -- "$MESA_SOURCE" && pwd)
+-lib_src=$mesa_source/src/asahi/lib
+-scanout_src=$mesa_source/src/asahi/vulkan
++agx_src=src/asahi
++# The public unified-windows Mesa moved src/asahi to src/aurora.
++[ ! -f "$mesa_source/src/aurora/lib/agx_d3dkmt_core.c" ] || agx_src=src/aurora
++lib_src=$mesa_source/$agx_src/lib
++scanout_src=$mesa_source/$agx_src/vulkan
+ 
+ for source in \
+     "$lib_src/agx_d3dkmt_core.c" \
+diff --git a/gpu/honeykrisp-port/verify-dll-name-strings.py b/gpu/honeykrisp-port/verify-dll-name-strings.py
+index c1bfcf38..128d975b 100755
+--- a/gpu/honeykrisp-port/verify-dll-name-strings.py
++++ b/gpu/honeykrisp-port/verify-dll-name-strings.py
+@@ -59,6 +59,33 @@ APPROVED = {
+         "Win32 WSI DXGI adapter LUID path (PR #2108)",
+     ("utf16", "advapi32.dll"):
+         "llvm-mingw 20261202 libc++/runtime SystemFunction036/registry lookup",
++    # Added for the public unified-windows Mesa 40be4de10148 (src/aurora).
++    # NOTE: there hk_wsi.c:189 sets sw_device = false and win32_d3d11_dxgi =
++    # true, so the d3d11/dxgi/dcomp loads above ARE reached in this version.
++    ("ascii", "dxvk_d3d11.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:1403 GetModuleHandleA only: asks whether it is already loaded, never loads it",
++    ("ascii", "AuroraD3D11Triton_arm64.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:1405 GetModuleHandleA only: asks whether it is already loaded, never loads it; also src/aurora/lib/agx_d3dkmt_core.c:1311-1326, used by agx_d3dkmt_bridge.c:2200 GetModuleHandleExA(0), no load",
++    ("ascii", "AuroraD3D11Triton_ec.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:1406 GetModuleHandleA only: asks whether it is already loaded, never loads it; also src/aurora/lib/agx_d3dkmt_core.c:1311-1326, used by agx_d3dkmt_bridge.c:2200 GetModuleHandleExA(0), no load",
++    ("ascii", "AuroraD3D11Triton_x86.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:1407 GetModuleHandleA only: asks whether it is already loaded, never loads it; also src/aurora/lib/agx_d3dkmt_core.c:1311-1326, used by agx_d3dkmt_bridge.c:2200 GetModuleHandleExA(0), no load",
++    ("ascii", "AuroraD3D11_arm64.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:1409 GetModuleHandleA only: asks whether it is already loaded, never loads it",
++    ("ascii", "AuroraD3D11_ec.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:1410 GetModuleHandleA only: asks whether it is already loaded, never loads it",
++    ("ascii", "AuroraD3D11_x86.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:1411 GetModuleHandleA only: asks whether it is already loaded, never loads it",
++    ("ascii", "AuroraD3D11.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:1412 GetModuleHandleA only: asks whether it is already loaded, never loads it",
++    ("ascii", "dcomp.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:3574 wsi_win32_load_system32_dll(): full System32 path first, bare name only if that fails",
++    ("ascii", "d3dcompiler_47.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:975-977 wsi_win32_load_system32_dll(): full System32 path first, bare name only if that fails",
++    ("ascii", "System32\\d3d11.dll"):
++        "src/vulkan/wsi/wsi_common_win32.cpp:1140 text of a log message, not a load; the load is :1137 wsi_win32_load_system32_dll(): full System32 path first, bare name only if that fails",
++    ("ascii", "kernel32.dll"):
++        "src/util/u_queue.c:67 GetModuleHandleA for a thread-naming/affinity lookup; KERNEL32.dll is imported",
+ }
+ 
+ NAME = rb"[A-Za-z0-9_.%:\\/\-]"

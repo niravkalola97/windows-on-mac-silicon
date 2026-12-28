@@ -1,0 +1,397 @@
+INFO: Building on Darwin
+INFO: Toolchain path: /opt/homebrew/opt/llvm@22/bin/
+INFO: LLD path: /opt/homebrew/opt/lld@22/bin/
+  IMG   build/bootlogo_48.bin
+  IMG   build/bootlogo_128.bin
+  IMG   build/bootlogo_256.bin
+  AS    build/chainload_asm.o
+  AS    build/exception_asm.o
+  CP    build/font.bin
+  AS    build/gxf_asm.o
+  CP    build/font_retina.bin
+  AS    build/hv_asm.o
+  CFG   build/build_cfg.h
+  AS    build/memory_asm.o
+  AS    build/start.o
+  AS    build/utils_asm.o
+  CC FP build/kboot_gpu.o
+  RS    build/librust.a
+  CC FP build/math/expf.o
+  CC FP build/math/exp2f_data.o
+  CC FP build/math/powf.o
+  CC FP build/math/powf_data.o
+  BIN   build/bootlogo_128.o
+  BIN   build/bootlogo_48.o
+  BIN   build/bootlogo_256.o
+  BIN   build/font.o
+  BIN   build/font_retina.o
+    Updating crates.io index
+  TAG   build/build_tag.h
+  CC    build/aic.o
+  CC    build/afk.o
+  CC    build/adt.o
+  CC    build/asc.o
+  CC    build/chainload_layout.o
+  CC    build/chainload.o
+  CC    build/chickens.o
+  CC    build/chickens_avalanche.o
+  CC    build/chickens_blizzard.o
+  CC    build/chickens_cyclone_typhoon.o
+  CC    build/chickens_everest.o
+  CC    build/chickens_firestorm.o
+  CC    build/chickens_monsoon_mistral.o
+  CC    build/chickens_hurricane_zephyr.o
+  CC    build/chickens_icestorm.o
+  CC    build/chickens_sawtooth.o
+  CC    build/chickens_twister.o
+  CC    build/clk.o
+  CC    build/cpufreq.o
+  CC    build/cpufreq_state.o
+  CC    build/dapf.o
+  CC    build/dart.o
+  CC    build/dcp_iboot.o
+  CC    build/dcp.o
+  CC    build/devicetree.o
+  CC    build/display.o
+  CC    build/display_guest.o
+  CC    build/exception.o
+  CC    build/fb.o
+  CC    build/firmware.o
+  CC    build/gxf.o
+  CC    build/heapblock.o
+src/dcp_iboot.c:37:5: warning: field '' with variable sized type 'union dcp_iboot_if::(anonymous at src/dcp_iboot.c:37:5)' not at the end of a struct or class is a GNU extension [-Wgnu-variable-sized-type-not-at-end]
+   37 |     union {
+      |     ^
+1 warning generated.
+  CC    build/hv.o
+  CC    build/hv_vm.o
+  CC    build/hv_exc.o
+  CC    build/hv_fiq_fast_path.o
+  CC    build/hv_vuart.o
+  CC    build/hv_pl011.o
+  CC    build/hv_pci.o
+  CC    build/hv_nvme.o
+  CC    build/hv_nvme_fast_path.o
+  CC    build/hv_nvme_queue.o
+src/hv_exc.c:143:18: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+  143 |     if (lr_count > HV_VGIC_DIAG_LR_COUNT)
+      |         ~~~~~~~~ ^ ~~~~~~~~~~~~~~~~~~~~~
+ Downloading crates ...
+src/hv_exc.c:551:18: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+  551 |     if (lr_count > HV_VGIC_DIAG_LR_COUNT)
+      |         ~~~~~~~~ ^ ~~~~~~~~~~~~~~~~~~~~~
+src/hv_exc.c:572:18: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+  572 |     if (lr_count > HV_VGIC_DIAG_LR_COUNT)
+      |         ~~~~~~~~ ^ ~~~~~~~~~~~~~~~~~~~~~
+src/hv_exc.c:595:18: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+  595 |     if (lr_count > HV_VGIC_DIAG_LR_COUNT)
+      |         ~~~~~~~~ ^ ~~~~~~~~~~~~~~~~~~~~~
+src/hv_exc.c:621:9: warning: unused variable 'hcr' [-Wunused-variable]
+  621 |     u64 hcr = mrs(HCR_EL2);
+      |         ^~~
+src/hv_exc.c:622:10: warning: variable 'fiq_pending' set but not used [-Wunused-but-set-variable]
+  622 |     bool fiq_pending = false;
+      |          ^
+src/hv_exc.c:952:32: warning: variable 'rs' set but not used [-Wunused-but-set-variable]
+    CC    build/hv_fb_stream.o
+952 |                 int virq, irm, rs;
+      |                                ^
+  CC    build/hv_diag.o
+  CC    build/hv_irq_routes.o
+  CC    build/hv_apple_input.o
+src/hv_exc.c:1982:34: warning: unused parameter 'ctx' [-Wunused-parameter]
+ 1982 | void hv_exc_irq(struct exc_info *ctx)
+      |                                  ^
+src/hv_exc.c:2234:56: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+ 2234 |         for (int lr = 0; lr < hv_vgic3_num_lrs() && lr < HV_VGIC_DIAG_LR_COUNT; lr++)
+      |                                                     ~~ ^ ~~~~~~~~~~~~~~~~~~~~~
+  CC    build/hv_sgi_diag.o
+src/hv_exc.c:367:12: warning: unused variable 'dbg_fiq_calls' [-Wunused-variable]
+  367 | static int dbg_fiq_calls = 0;
+      |            ^~~~~~~~~~~~~
+src/hv_exc.c:368:12: warning: unused variable 'dbg_timer_p' [-Wunused-variable]
+  368 | static int dbg_timer_p = 0;
+      |            ^~~~~~~~~~~
+src/hv_exc.c:369:12: warning: unused variable 'dbg_timer_v' [-Wunused-variable]
+  369 | static int dbg_timer_v = 0;
+      |            ^~~~~~~~~~~
+src/hv_exc.c:392:13: warning: unused function 'hv_guest_timer_recovery_needed' [-Wunused-function]
+  392 | static bool hv_guest_timer_recovery_needed(int cpu)
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  CC    build/hv_sgi_pending.o
+  CC    build/hv_xhci_handoff.o
+  CC    build/hv_bootstrap.o
+  CC    build/hv_bootstrap_manifest.o
+  CC    build/hv_autonomous_manifest.o
+  CC    build/hv_autonomous_memory.o
+  CC    build/hv_autonomous.o
+  CC    build/hv_autonomous_runtime.o
+  CC    build/hv_autonomous_boot.o
+  CC    build/hv_autonomous_boot_runtime.o
+  CC    build/hv_wdt.o
+  CC    build/hv_aic.o
+  CC    build/hv_virtio.o
+  CC    build/hv_psci.o
+  CC    build/hv_vgic.o
+  CC    build/hv_vgic_diag.o
+  CC    build/hv_vgic_redist.o
+  CC    build/hv_tick_policy.o
+13 warnings generated.
+  CC    build/hv_autonomous_profile.o
+  CC    build/hv_assisted_layout.o
+  CC    build/hv_launch_golden_j313.o
+  CC    build/i2c.o
+src/hv_psci.c:824:40: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+  824 |    for(int i = PSCI_MAX_POWER_LEVEL; i >= PSCI_CPU_POWER_LEVEL; i--) {
+      |                                      ~ ^  ~~~~~~~~~~~~~~~~~~~~
+src/hv_psci.c:830:1: warning: non-void function does not return a value in all control paths [-Wreturn-type]
+  830 | }
+      | ^
+  CC    build/iodev.o
+src/hv_vgic.c:358:53: warning: unused parameter 'ctx' [-Wunused-parameter]
+  358 | static bool handle_vgic_its_access(struct exc_info *ctx, u64 addr, u64 *val, bool write, int width)
+      |                                                     ^
+src/hv_vgic.c:358:94: warning: unused parameter 'width' [-Wunused-parameter]
+  358 | static bool handle_vgic_its_access(struct exc_info *ctx, u64 addr, u64 *val, bool write, int width)
+      |                                                                                              ^
+src/hv_vgic.c:456:17: warning: label followed by a declaration is a C23 extension [-Wc23-extensions]
+  456 |                 u32 gicd_ctlr_new_val = (u32)(*val);
+      |                 ^
+src/hv_vgic.c:545:17: warning: label followed by a declaration is a C23 extension [-Wc23-extensions]
+  545 |                 u32 gicd_statusr_new_val = (u32)(*val);
+      |                 ^
+src/hv_vgic.c:588:17: warning: label followed by a declaration is a C23 extension [-Wc23-extensions]
+  588 |                 u32 reg_num;
+      |                 ^
+src/hv_vgic.c:738:26: warning: variable 'irq_num' set but not used [-Wunused-but-set-variable]
+  738 |             u32 reg_num, irq_num;
+      |                          ^
+src/hv_vgic.c:779:26: warning: variable 'irq_num' set but not used [-Wunused-but-set-variable]
+  779 |             u32 reg_num, irq_num;
+      |                          ^
+src/hv_vgic.c:817:26: warning: variable 'irq_num' set but not used [-Wunused-but-set-variable]
+  817 |             u32 reg_num, irq_num;
+      |                          ^
+src/hv_vgic.c:854:26: warning: variable 'irq_num' set but not used [-Wunused-but-set-variable]
+  854 |             u32 reg_num, irq_num;
+      |                          ^
+src/hv_vgic.c:962:17: warning: label followed by a declaration is a C23 extension [-Wc23-extensions]
+  962 |                 u32 reg_num;
+      |                 ^
+src/hv_vgic.c:1013:26: warning: unused variable 'irq_num' [-Wunused-variable]
+ 1013 |             u32 reg_num, irq_num;
+      |                          ^~~~~~~
+src/hv_vgic.c:1023:26: warning: unused variable 'irq_num' [-Wunused-variable]
+ 1023 |             u32 reg_num, irq_num;
+      |                          ^~~~~~~
+src/hv_vgic.c:1035:26: warning: unused variable 'irq_num' [-Wunused-variable]
+ 1035 |             u32 reg_num, irq_num;
+      |                          ^~~~~~~
+src/hv_vgic.c:1044:26: warning: unused variable 'irq_num' [-Wunused-variable]
+ 1044 |             u32 reg_num, irq_num;
+      |                          ^~~~~~~
+src/hv_vgic.c:431:54: warning: unused parameter 'ctx' [-Wunused-parameter]
+  431 | static bool handle_vgic_dist_access(struct exc_info *ctx, u64 addr, u64 *val, bool write, int width)
+      |                                                      ^
+src/hv_vgic.c:431:95: warning: unused parameter 'width' [-Wunused-parameter]
+  431 | static bool handle_vgic_dist_access(struct exc_info *ctx, u64 addr, u64 *val, bool write, int width)
+      |                                                                                               ^
+src/hv_vgic.c:1015:65: warning: expression result unused [-Wunused-value]
+ 1015 |             distributor->gicd_interrupt_set_pending_regs[reg_num];
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ ~~~~~~~^
+src/hv_vgic.c:1158:17: warning: label followed by a declaration is a C23 extension [-Wc23-extensions]
+ 1158 |                 u32 gicr_ctlr_new_val = (u32)(*val);
+      |                 ^
+src/hv_vgic.c:1193:118: warning: & has lower precedence than ==; == will be evaluated first [-Wparentheses]
+ 1193 |                 if( ( ( (gicr_ctlr_new_val) & BIT(25) ) != 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(25) == 0 ) 
+      |                                                                                                                      ^~~~~~~~~~~~~~
+src/hv_vgic.c:1193:118: note: place parentheses around the '==' expression to silence this warning
+ 1193 |                 if( ( ( (gicr_ctlr_new_val) & BIT(25) ) != 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(25) == 0 ) 
+      |                                                                                                                      ^ ~~~~~~~~~~~~
+src/hv_vgic.c:1193:118: note: place parentheses around the & expression to evaluate it first
+ 1193 |                 if( ( ( (gicr_ctlr_new_val) & BIT(25) ) != 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(25) == 0 ) 
+      |                                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~
+src/hv_vgic.c:1194:118: warning: & has lower precedence than ==; == will be evaluated first [-Wparentheses]
+ 1194 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) != 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) == 0 ) 
+      |                                                                                                                      ^~~~~~~~~~~~~~
+src/hv_vgic.c:1194:118: note: place parentheses around the '==' expression to silence this warning
+ 1194 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) != 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) == 0 ) 
+      |                                                                                                                      ^ ~~~~~~~~~~~~
+src/hv_vgic.c:1194:118: note: place parentheses around the & expression to evaluate it first
+ 1194 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) != 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) == 0 ) 
+      |                                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~
+src/hv_vgic.c:1193:64: warning: '&&' within '||' [-Wlogical-op-parentheses]
+ 1193 |                 if( ( ( (gicr_ctlr_new_val) & BIT(25) ) != 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(25) == 0 ) 
+      |                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ 1194 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) != 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) == 0 ) 
+      |                  ~~
+src/hv_vgic.c:1193:64: note: place parentheses around the '&&' expression to silence this warning
+ 1193 |      CC    build/iova.o
+             if( ( ( (gicr_ctlr_new_val) & BIT(25) ) != 0 ) && ( (redistributors[cpu_num].rd  Downloaded uuid v1.17.0
+_region.gicr_ctl_reg) & BIT(25) == 0 ) 
+      |                                                                ^
+      |                     (                                                                                                                )
+src/hv_vgic.c:1194:64: warning: '&&' within '||' [-Wlogical-op-parentheses]
+ 1194 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) != 0 ) && ( (redistributors[  CC    build/isp.o
+cpu_num].rd_region.gicr_ctl_reg) & BIT(24) == 0 ) 
+      |                  ~~ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+src/hv_vgic.c:1194:64: note: place parentheses around the '&&' expression to silence this warning
+ 1194 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) != 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) == 0 ) 
+      |                                                                ^
+      |                     (                                                                                                                )
+src/hv_vgic.c:1195:118: warning: & has lower precedence than !=; != will be evaluated first [-Wparentheses]
+ 1195 |                  || ( ( (gicr_ctlr_new_val) & BIT(25) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(25) != 0 ) 
+      |                                                                                                                      ^~~~~~~~~~~~~~
+src/hv_vgic.c:1195:118: note: place parentheses around the '!=' expression to silence this warning
+ 1195 |                  || ( ( (gicr_ctlr_new_val) & BIT(25) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(25) != 0 ) 
+      |                                                                                                                      ^ ~~~~~~~~~~~~
+src/hv_vgic.c:1195:118: note: place parentheses around the & expression to evaluate it first
+ 1195 |                  || ( ( (gicr_ctlr_new_val) & BIT(25) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(25) != 0 ) 
+      |                                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~
+src/hv_vgic.c:1195:64: warning: '&&' within '||' [-Wlogical-op-parentheses]
+ 1195 |                  || ( ( (gicr_ctlr_new_val) & BIT(25) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(25) != 0 ) 
+      |                  ~~ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+src/hv_vgic.c:1195:64: note: place parentheses around the '&&' expression to silence this warning
+ 1195 |                  || ( ( (gicr_ctlr_new_val) & BIT(25) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(25) != 0 ) 
+      |                                                                ^
+      |                     (                                                                                                                )
+src/hv_vgic.c:1196:118: warning: & has lower precedence than !=; != will be evaluated first [-Wparentheses]
+ 1196 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) != 0 ) ) {
+      |                                                                                                                      ^~~~~~~~~~~~~~
+src/hv_vgic.c:1196:118: note: place parentheses around the '!=' expression to silence this warning
+ 1196 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) != 0 ) ) {
+      |                                                                                                                      ^ ~~~~~~~~~~~~
+src/hv_vgic.c:1196:118: note: place parentheses around the & expression to evaluate it first
+ 1196 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) != 0 ) ) {
+      |                                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~
+src/hv_vgic.c:1196:64: warning: '&&' within '||' [-Wlogical-op-parentheses]
+ 1196 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) != 0 ) ) {
+      |                  ~~ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+src/hv_vgic.c:1196:64: note: place parentheses around the '&&' expression to silence this warning
+ 1196 |                  || ( ( (gicr_ctlr_new_val) & BIT(24) ) == 0 ) && ( (redistributors[cpu_num].rd_region.gicr_ctl_reg) & BIT(24) != 0 ) ) {
+      |                                                                ^
+      |                     (                                                                                                                )
+src/hv_vgic.c:1256:17: warning: label followed by a declaration is a C23 extension [-Wc23-extensions]
+ 1256 |                 u32 gicr_statusr_new_val = (u32)(*val);
+      |                 ^
+src/hv_vgic.c:1160:22: warning: unused variable 'is_uwp_to_be_set' [-Wunused-variable]
+ 1160 |                 bool is_uwp_to_be_set = false;
+      |                      ^~~~~~~~~~~~~~~~
+  Downloaded bitflags v2.9.3
+src/hv_vgic.c:1134:9: warning: variable 'irq_num' set but not used [-Wunused-but-set-variable]
+ 1134 |     u32 irq_num;
+      |         ^
+src/hv_vgic.c:1110:97: warning: unused parameter 'width' [-Wunused-parameter]
+ 1110 | static bool handle_vgic_redist_access(struct exc_info *ctx, u64 addr, u64 *val, bool write, int width)
+      |                                                                                                 ^
+  CC    build/kboot.o
+  CC    build/kboot_atc.o
+  CC    build/main.o
+  CC    build/mitigations.o
+  Downloaded log v0.4.27
+  CC    build/nvme.o
+  CC    build/mcc.o
+  CC    build/memory.o
+   Compiling bitflags v2.9.3
+  CC    build/payload.o
+  CC    build/pcie.o
+  CC    build/pmgr.o
+   Compiling log v0.4.27
+2 warnings generated.
+  CC    build/proxy.o
+30 warnings generated.
+  CC    build/ringbuffer.o
+   Compiling uuid v1.17.0
+  CC    build/rtkit.o
+  CC    build/sart.o
+  CC    build/sep.o
+  CC    build/sio.o
+  CC    build/smc.o
+  CC    build/smp.o
+   Compiling fatfs v0.4.0 (/Users/mac/Documents/WinonMac/windows-on-m1/m1n1_windows/rust/vendor/rust-fatfs)
+  CC    build/startup.o
+  CC    build/string.o
+  CC    build/tunables.o
+  CC    build/tunables_static.o
+  CC    build/tps6598x.o
+  CC    build/uart.o
+  CC    build/uartproxy.o
+  CC    build/uartproxy_event.o
+  CC    build/usb.o
+  CC    build/usb_dwc3.o
+  CC    build/usb_dwc3_bulk_state.o
+  CC    build/vsprintf.o
+  CC    build/utils.o
+  CC    build/wdt.o
+  CC    build/hv_guest_cpu_state.o
+  CC    build/hv_launch_contract.o
+  CC    build/hv_launch_j313.o
+  CC    build/hv_launch_transport.o
+  CC    build/hv_pci_state.o
+  CC    build/hv_stage2_state.o
+  CC    build/hv_stage_role.o
+  CC    build/hv_launch_snapshot.o
+  CC    build/hv_launch_preflight.o
+  CC    build/hv_watchdog_snapshot.o
+  CC    build/dcp/dpav_ep.o
+  CC    build/dcp/dptx_phy.o
+  CC    build/dcp/dptx_port_ep.o
+  CC    build/dcp/parser.o
+  CC    build/dcp/system_ep.o
+  CC    build/minilzlib/dictbuf.o
+  CC    build/minilzlib/inputbuf.o
+  CC    build/minilzlib/lzma2dec.o
+  CC    build/minilzlib/lzmadec.o
+  CC    build/minilzlib/rangedec.o
+  CC    build/minilzlib/xzstream.o
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> vendor/rust-fatfs/src/fs.rs:620:21
+    |
+620 |     pub fn root_dir(&self) -> Dir<IO, TP, OCC> {
+    |                     ^^^^^     ^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |                     |
+    |                     the lifetime is elided here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+620 |     pub fn root_dir(&self) -> Dir<'_, IO, TP, OCC> {
+    |                                   +++
+
+  CC    build/tinf/adler32.o
+  CC    build/tinf/crc32.o
+  CC    build/tinf/tinfgzip.o
+  CC    build/tinf/tinflate.o
+  CC    build/tinf/tinfzlib.o
+  CC    build/dlmalloc/malloc.o
+  CC    build/libfdt/fdt_addresses.o
+  CC    build/libfdt/fdt_empty_tree.o
+  CC    build/libfdt/fdt_ro.o
+  CC    build/libfdt/fdt_rw.o
+  CC    build/libfdt/fdt_strerror.o
+  CC    build/libfdt/fdt_sw.o
+  CC    build/libfdt/fdt.o
+  CC    build/libfdt/fdt_wip.o
+src/dlmalloc/malloc.c:3997:7: warning: variable 'nfences' set but not used [-Wunused-but-set-variable]
+ 3997 |   int nfences = 0;
+      |       ^
+warning: `fatfs` (lib) generated 1 warning (run `cargo fix --lib -p fatfs` to apply 1 suggestion)
+   Compiling rust v0.1.0 (/Users/mac/Documents/WinonMac/windows-on-m1/m1n1_windows/rust)
+warning: the feature `new_zeroed_alloc` has been stable since 1.92.0 and no longer requires an attribute to enable
+ --> src/lib.rs:7:38
+  |
+7 | #![cfg_attr(version("1.82"), feature(new_zeroed_alloc))]
+  |                                      ^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(stable_features)]` on by default
+
+1 warning generated.
+warning: `rust` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1.74s
+  LD    build/m1n1.elf
+  LDRAW build/m1n1-raw.elf
+  MACHO build/m1n1.macho
+  RAW   build/m1n1.bin
+rm build/bootlogo_128.bin build/bootlogo_256.bin build/bootlogo_48.bin build/font_retina.bin build/font.bin
+make -j12 RELEASE=1  11.04s user 2.29s system 257% cpu 5.183 total
