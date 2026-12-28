@@ -90,7 +90,7 @@ The steps below are kept as a record.
 **Done by Claude on 2026-12-28:**
 
 - **Backup** to "Ex Volume" at 08:51, finished without errors. Tested: 8 files taken back from it in Finder are the same as the originals. This tests one folder, not a restore of the whole Mac. A check of the disk itself wasn't possible, because macOS doesn't let Claude read "Ex Volume".
-- **Automatic macOS updates are off.** Security updates stay on. No update was waiting. **To do after W18: switch "Install macOS updates" on again** (System Settings > General > Software Update > Automatic Updates).
+- **Automatic macOS updates were switched off for the test.** Security updates stayed on. No update was waiting. **Switched on again 2026-12-28, after the project stopped.**
 - **The files are on `WinStart`,** each compared with the original. The W17 file for the way back is intact.
 
 **Before the Mac goes off:** save your work. Unplug everything from the USB-C ports: "Ex Volume", the stick and the hub. MagSafe stays connected.

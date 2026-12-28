@@ -10,7 +10,7 @@ Rewritten 2026-12-27 for your own Mac, with no Mac to buy. The earlier "M1 first
 - **Reached:** our own startup file runs on this Mac, and the Windows firmware started once, at 11:03. **Windows itself has never started.**
 - **Open problem:** a fraction of a second later the firmware's start ended with a memory error (`guest SError`), very likely from `aura`'s side. Which memory it was is not known.
 - **To go on:** build the third startup file described in part 4 of `W18-MACBOOK-ALONE.md`. It shows the address of the error.
-- **Still on the Mac:** the volume `WinStart` with lowered security for that volume only, and it is the startup disk. "Install macOS updates" is switched off. Nothing was removed.
+- **Still on the Mac:** the volume `WinStart` with lowered security for that volume only. The startup disk is Macintosh HD again (since 2026-12-28, 14:24). "Install macOS updates" is on again (since 2026-12-28). Nothing was removed.
 
 ## Goal
 
